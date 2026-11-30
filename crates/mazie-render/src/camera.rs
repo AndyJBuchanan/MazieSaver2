@@ -60,10 +60,12 @@ impl Track {
         std::array::from_fn(|k| (b[k] - a[k]) / (2.0 * WINDOW))
     }
 
-    /// Close in on the head, `s` cells along the route.
-    pub fn follow(&self, s: f64, maze: (usize, usize), screen: (u32, u32)) -> Camera {
+    /// Close in on the head, `s` cells along the track. `pull` (1 or more) is
+    /// how many times more than usual to see across the screen.
+    pub fn follow(&self, s: f64, pull: f64, maze: (usize, usize), screen: (u32, u32)) -> Camera {
         let whole = Camera::whole(maze, screen);
-        let cell_px = (screen.0.max(screen.1) as f64 / CELLS_ACROSS).max(whole.cell_px as f64);
+        let across = CELLS_ACROSS * pull;
+        let cell_px = (screen.0.max(screen.1) as f64 / across).max(whole.cell_px as f64);
         let aim = self.smoothed(s);
         let centre = [(aim[0], maze.0, screen.0), (aim[1], maze.1, screen.1)].map(|(x, size, px)| {
             let half = px as f64 / cell_px / 2.0;

@@ -17,10 +17,6 @@ const LONGEST_ROUTE: f64 = 45.0;
 const FOLLOWED_CELLS_PER_SECOND: f64 = 8.0;
 const LONGEST_FOLLOWED: f64 = 120.0;
 
-/// Searching every step with the camera following. Longer searches go faster.
-const FOLLOWED_STEPS_PER_SECOND: f64 = 10.0;
-const LONGEST_FOLLOWED_SEARCH: f64 = 150.0;
-
 /// A followed maze has this many cells along the screen's longer side: fewer
 /// when searching every step, which takes far longer than running the route.
 const FOLLOWED_ACROSS: f32 = 80.0;
@@ -294,11 +290,6 @@ pub fn route_seconds(cells: usize, view: View) -> f64 {
     (cells as f64 / rate).clamp(SHORTEST_SOLVE, longest)
 }
 
-/// How long a followed search of this many steps takes.
-pub fn followed_search_seconds(steps: usize) -> f64 {
-    (steps as f64 / FOLLOWED_STEPS_PER_SECOND).clamp(SHORTEST_SOLVE, LONGEST_FOLLOWED_SEARCH)
-}
-
 /// How long to spend showing a maze of this many cells being built.
 pub fn build_seconds(cells: usize) -> f64 {
     (cells as f64 / BUILD_CELLS_PER_SECOND).clamp(SHORTEST_BUILD, LONGEST_BUILD)
@@ -461,7 +452,6 @@ mod tests {
             let (w, h) = r.maze_size(SCREEN);
             assert!((38..=42).contains(&w) && (23..=27).contains(&h), "{w}x{h}");
         }
-        assert_eq!([20, 900, 5_000].map(followed_search_seconds), [6.0, 90.0, 150.0]);
     }
 
     #[test]

@@ -216,6 +216,7 @@ Order, with a watch after each:
    below, watched and accepted for now.
 2. A head that turns corners. **Done**; see below, watched and accepted.
 3. Following every step, speeding up and pulling back in long backtracks.
+   **Done**; see below.
 4. Add the followed view to the mix, picked by maze size; agree how often.
 
 ### Step 1: as built (30 November 2026)
@@ -260,11 +261,20 @@ Following every step at an even pace. Watched and accepted.
 - Returning to a junction to take another branch, the head goes from one branch
   to the next without a step in the junction cell.
 
-Part 2: speed up runs back of more than 8 cells (4 times by about 32), and pull
-the view back by up to 1.5 times on runs of more than about 16.
+### Step 3, part 2: as built (30 November 2026)
 
-Measured on 1000 mazes of 40 x 25 at 10 steps a second, with part 2's faster
-runs: typically 1.5 minutes, 1 in 10 over 2.25, before the 150 s limit.
+Faster long backtracks and the pull-back. Watched and accepted. The timetable of
+a followed search is in `pace.rs`, worked out before it is shown.
+
+- A run back of more than 8 steps speeds up, reaching 4 times at 32. It gains
+  and loses speed over 6 steps at each end of the run, so the forward search is
+  never rushed.
+- On a run of more than 12 steps the view starts to pull back, going the full
+  1.5 times at 24. It starts about 2 s ahead of the run, and runs close together
+  share one pull-back.
+- Measured on 1000 mazes of 40 x 25: a search takes 92 s typically and 139 s or
+  more 1 time in 10; 21 reached the 150 s limit. Typically 2 pull-backs, 1 in 10
+  has 5 or more.
 
 ## 3D (round 4)
 

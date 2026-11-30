@@ -3,9 +3,9 @@
 //! the renderer. No GPU calls.
 
 use crate::camera::{Track, between};
+use crate::pace::Timetable;
 use crate::recipe::{
-    Recipe, Solve, View, build_seconds, followed_search_seconds, route_seconds, solve_seconds,
-    trace_seconds,
+    Recipe, Solve, View, build_seconds, route_seconds, solve_seconds, trace_seconds,
 };
 use crate::view::Camera;
 use mazie_core::{BOTTOM, Build, Builder, Event, LEFT, Maze, RIGHT, TOP};
@@ -225,6 +225,8 @@ pub(crate) struct Playback {
     route: usize,
     /// What the camera follows, if it does.
     track: Option<Track>,
+    /// The pace of a followed search; other solves run evenly.
+    timetable: Option<Timetable>,
     /// Present until the build has been shown.
     builder: Option<Builder>,
     phase: Phase,
@@ -256,12 +258,15 @@ impl Playback {
                 _ => events[route..].iter().rev().map(centre).collect(),
             })
         });
+        let timetable = (recipe.view == View::Follow && recipe.solve == Solve::Every)
+            .then(|| Timetable::new(&events[..route]));
         let mut playback = Playback {
             recipe,
             cells,
             events,
             route,
             track,
+            timetable,
             builder,
             phase: first,
             time: 0.0,
@@ -308,8 +313,10 @@ impl Playback {
             Phase::Solve if self.recipe.solve == Solve::Route => {
                 route_seconds(self.route_cells(), self.recipe.view)
             }
-            Phase::Solve if self.track.is_some() => followed_search_seconds(self.route),
-            Phase::Solve => solve_seconds(self.route),
+            Phase::Solve => match &self.timetable {
+                Some(timetable) => timetable.seconds(),
+                None => solve_seconds(self.route),
+            },
             Phase::Trace => trace_seconds(self.route_cells()),
             Phase::Return => RETURN_SECONDS,
             Phase::Hold if self.recipe.solve == Solve::Shown => SHOWN_SECONDS,
@@ -322,9 +329,18 @@ impl Playback {
         let maze = (self.cells.width, self.cells.height);
         let whole = Camera::whole(maze, screen);
         let Some(track) = &self.track else { return whole };
-        // The head's tip is half a cell behind its cell's place on the track.
-        let at =
-            |progress: f64| track.follow(progress * track.len() as f64 - 0.5, maze, screen);
+        // The view this far through the solve. The head's tip is half a cell
+        // behind its cell's place on the track.
+        let at = |progress: f64| {
+            let (position, pull) = match &self.timetable {
+                Some(timetable) => {
+                    let time = progress * timetable.seconds();
+                    (timetable.position(time), timetable.pull(time))
+                }
+                None => (progress * track.len() as f64, 1.0),
+            };
+            track.follow(position - 0.5, pull, maze, screen)
+        };
         let progress = (self.time / self.length()).min(1.0);
         match self.phase {
             Phase::Approach => {
@@ -361,8 +377,17 @@ impl Playback {
                 self.done = target;
             }
             Phase::Solve if self.recipe.solve == Solve::Route => self.run_route(progress),
-            Phase::Solve => self.play_events(0, self.route, progress),
-            Phase::Trace => self.play_events(self.route, self.events.len(), progress),
+            Phase::Solve => {
+                let position = match &self.timetable {
+                    Some(t) if progress < 1.0 => t.position(self.time),
+                    _ => progress * self.route as f64,
+                };
+                self.play_events(0, self.route, position);
+            }
+            Phase::Trace => {
+                let cells = self.route_cells() as f64;
+                self.play_events(self.route, self.events.len(), progress * cells);
+            }
             Phase::Start | Phase::Pause | Phase::Approach | Phase::Return | Phase::Hold => {}
         }
         if progress < 1.0 {
@@ -386,9 +411,9 @@ impl Playback {
         false
     }
 
-    /// Apply this stretch of the events as far as `progress` through it.
-    fn play_events(&mut self, start: usize, end: usize, progress: f64) {
-        let position = progress * (end - start) as f64;
+    /// Apply the events from `start` to `end`, as far as `position` of them.
+    fn play_events(&mut self, start: usize, end: usize, position: f64) {
+        let position = position.min((end - start) as f64);
         let target = position as usize;
         for &event in &self.events[start + self.done..start + target] {
             self.cells.solve(event);
@@ -472,6 +497,17 @@ mod tests {
     }
 
     fn viewed(build: bool, solve: Solve, view: View, layout: Layout, seed: u64) -> (Maze, Playback) {
+        sized((WIDTH, HEIGHT), build, solve, view, layout, seed)
+    }
+
+    fn sized(
+        (width, height): (usize, usize),
+        build: bool,
+        solve: Solve,
+        view: View,
+        layout: Layout,
+        seed: u64,
+    ) -> (Maze, Playback) {
         let choices = Choices {
             animate_build: Some(build),
             solve: Some(solve),
@@ -481,8 +517,8 @@ mod tests {
         };
         let screen = Screen { width: 900, height: 600, scale: 1.0 };
         let recipe = Recipe::pick(seed, screen, choices, None);
-        let maze = Maze::generate_with(WIDTH, HEIGHT, seed, layout);
-        let builder = build.then(|| Builder::new(WIDTH, HEIGHT, seed, layout));
+        let maze = Maze::generate_with(width, height, seed, layout);
+        let builder = build.then(|| Builder::new(width, height, seed, layout));
         let playback = Playback::new(recipe, &maze, maze.solve_depth_first(), builder);
         (maze, playback)
     }
@@ -691,6 +727,7 @@ mod tests {
                     // Half way through this step.
                     let progress = (k as f64 + 0.5) / steps.len() as f64;
                     let more = progress * playback.length() - playback.time;
+                    assert!(playback.timetable.is_none());
                     playback.advance(more);
 
                     let [x, y, from, _] = playback.cells.head;
@@ -717,8 +754,8 @@ mod tests {
             // The cells on the path from the entrance.
             let mut stack: Vec<usize> = Vec::new();
             for (k, &event) in search.iter().enumerate() {
-                let progress = (k as f64 + 0.5) / search.len() as f64;
-                let more = progress * playback.length() - playback.time;
+                let timetable = playback.timetable.as_ref().expect("a followed search");
+                let more = timetable.time_of(k as f64 + 0.5) - playback.time;
                 playback.advance(more);
                 let [x, y, from, _] = playback.cells.head;
                 let here = cell(event);
@@ -753,7 +790,9 @@ mod tests {
         let rounds = [(true, 1), (false, 2), (false, 3), (false, 4), (false, 5)];
         let solves = [Solve::Route, Solve::Every];
         for (solve, (build, seed)) in solves.into_iter().flat_map(|s| rounds.map(|r| (s, r))) {
-            let (maze, mut playback) = viewed(build, solve, View::Follow, Layout::Web, seed);
+            // A followed search is only ever of a small maze.
+            let size = if solve == Solve::Every { (40, 25) } else { (WIDTH, HEIGHT) };
+            let (maze, mut playback) = sized(size, build, solve, View::Follow, Layout::Web, seed);
             let mut phases = Vec::new();
             let whole = playback.camera(SCREEN);
             let mut last = whole;
