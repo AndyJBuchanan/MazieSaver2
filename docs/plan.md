@@ -15,7 +15,7 @@ combination for every maze.
 | Tile type | A walls, B thin lines, C gradient pipes, D neon, E rounded caves | Round 1 |
 | Solve | Every step 60%, route only 25%, shown already solved 15% | Round 1; route only in round 3 |
 | Generation | Animated, or instant; even odds | Round 2 |
-| View | Whole maze, or zoomed and following | Round 3 |
+| View | Whole maze 7 times in 8, zoomed and following 1 in 8 | Round 3 |
 | Layout | Current, or as the web version; even odds | Round 2 |
 | Dimension | 2D or 3D | Round 4 |
 
@@ -202,10 +202,10 @@ Apple M5, release build, `--bench`:
 
 - For smaller mazes. The solver moves at a watchable speed and the camera follows
   it smoothly, showing only part of the maze.
-- Two ways of following, both to be built; the sequencer chooses, perhaps by maze
-  size:
+- Two ways of following; the sequencer picks the solve, and the maze size suits
+  it:
   - **every step**, wrong turns included, speeding up and pulling back during
-    long backtracks (probably for smaller mazes);
+    long backtracks (in smaller mazes);
   - **the final route only**.
 - Pull back to show the whole maze at the end.
 - The route-only solve is also used in the whole view.
@@ -217,7 +217,7 @@ Order, with a watch after each:
 2. A head that turns corners. **Done**; see below, watched and accepted.
 3. Following every step, speeding up and pulling back in long backtracks.
    **Done**; see below.
-4. Add the followed view to the mix, picked by maze size; agree how often.
+4. Add the followed view to the mix. **Done**; see below.
 
 ### Step 1: as built (30 November 2026)
 
@@ -231,7 +231,7 @@ Order, with a watch after each:
 - `camera.rs` has no graphics calls. It aims at the route averaged 6 cells each
   way from the head, which rounds off turns without lag, and eases to a stop at
   the maze's edges.
-- `--view follow` forces it, always with the route-only solve for now.
+- `--view follow` forced it, always with the route-only solve at this stage.
 
 ### Step 2: as built (30 November 2026)
 
@@ -276,6 +276,23 @@ a followed search is in `pace.rs`, worked out before it is shown.
   more 1 time in 10; 21 reached the 150 s limit. Typically 2 pull-backs, 1 in 10
   has 5 or more.
 
+### Step 4: as built (30 November 2026)
+
+- 1 maze in 8 is followed, half every step and half route only, never two in a
+  row. The overall share of each solve is unchanged, and a shown answer is never
+  followed.
+- A followed round is long: route only 130 s median, every step about 105 s,
+  against 26 s for a whole-maze round (1000 mazes at 2940x1912; the every-step
+  figure is estimated from the search times). So following takes roughly a third
+  of the screen time.
+- The size no longer picks the way of following, as first planned: the solve is
+  picked first and the size follows.
+- Not picked at random on screens under 1000 pixels on the longer side (the
+  System Settings preview), or when `--cell` is given.
+- `--view follow` alone picks every step or route, half each.
+- Existing seeds keep their style, colours, solve, build and layout, though some
+  are now followed, with a different maze size.
+
 ## 3D (round 4)
 
 Zoomed and following is the main view. Walls or tubes come from the same shape
@@ -316,5 +333,5 @@ or for power use over long runs.
 
 ## Open questions
 
-- Zoomed view speeds, and the maze size at which following changes. Settle by
-  watching it.
+- Zoomed view speeds, and whether followed rounds are too long for a
+  screensaver. Settle by watching.

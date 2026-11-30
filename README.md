@@ -14,9 +14,9 @@ cell size (3 to 14 points; pipes 12 to 28), tile type (walls, lines, pipes, neon
 colours and one of two maze layouts. Half are shown being built, taking 4 to 20
 seconds and shaded by distance from the entrance. The depth-first solve shows
 every step (6 to 90 seconds, the answer then traced back from the exit), or a head
-running only the route (6 to 45 seconds), or the answer already shown. A zoomed
-view that follows the route, or the whole search (`--solve every`), is being
-tried (`--view follow`; not yet picked at random). See
+running only the route (6 to 45 seconds), or the answer already shown. One maze
+in 8 is instead smaller and seen close up, the view following either every step
+of the search or the route (typically about 2 minutes). See
 [the plan](docs/plan.md) and [the backlog](docs/backlog.md).
 
 ## Layout
@@ -50,7 +50,7 @@ Anything not chosen is random:
 | `--cell` | Cell size in screen pixels |
 | `--build` | `animated`, `instant` |
 | `--solve` | `every`, `route`, `shown` |
-| `--view` | `whole`, `follow` (not with `--solve shown`; route unless `every` is given) |
+| `--view` | `whole`, `follow` (not with `--solve shown`). Whole if only `--cell` is given |
 | `--layout` | `current`, `web` |
 | `--seed` | Number of the first maze |
 

@@ -22,6 +22,17 @@ const LONGEST_FOLLOWED: f64 = 120.0;
 const FOLLOWED_ACROSS: f32 = 80.0;
 const SEARCHED_ACROSS: f32 = 40.0;
 
+/// A followed round lasts about four times as long as a whole one, so few mazes
+/// are followed: 1 in 8, half of them searching every step. These are the
+/// chances for each solve after a maze which was not followed, there being none
+/// straight after one which was. They allow for that, and for how often each
+/// solve is picked.
+const FOLLOW_EVERY: f32 = 5.0 / 42.0;
+const FOLLOW_ROUTE: f32 = 2.0 / 7.0;
+/// On screens shorter than this on the longer side, such as a preview, mazes are
+/// only followed when asked for.
+const FOLLOW_SCREEN: u32 = 1000;
+
 const BUILD_CELLS_PER_SECOND: f64 = 4000.0;
 const SHORTEST_BUILD: f64 = 4.0;
 const LONGEST_BUILD: f64 = 20.0;
@@ -134,7 +145,7 @@ pub struct Choices {
     pub palette: Option<usize>,
     pub animate_build: Option<bool>,
     pub solve: Option<Solve>,
-    /// Not yet picked at random: whole unless asked for.
+    /// Picked at random only on a large enough screen, with no cell size given.
     pub view: Option<View>,
     pub layout: Option<Layout>,
 }
@@ -208,19 +219,32 @@ impl Recipe {
             used_palettes |= 1 << i;
         }
 
-        let view = choices.view.unwrap_or(View::Whole);
-        let solve = match view {
-            // Every step only when asked for, so far.
-            View::Follow => match choices.solve {
-                Some(Solve::Every) => Solve::Every,
-                _ => Solve::Route,
-            },
-            View::Whole => choices.solve.unwrap_or_else(|| match stream(6).unit() {
+        // The solve is picked first, then whether to follow it. A view asked for
+        // leaves the solve to suit it.
+        let draw = stream(6).unit();
+        let solve = match (choices.view, choices.solve) {
+            // Following has nothing to follow if the answer is only shown.
+            (Some(View::Follow), Some(Solve::Shown) | None) => {
+                if draw < 0.5 { Solve::Every } else { Solve::Route }
+            }
+            (_, Some(solve)) => solve,
+            _ => match draw {
                 x if x < 0.6 => Solve::Every,
                 x if x < 0.85 => Solve::Route,
                 _ => Solve::Shown,
-            }),
+            },
         };
+        let view = choices.view.unwrap_or_else(|| {
+            let free = choices.cell.is_none()
+                && screen.width.max(screen.height) >= FOLLOW_SCREEN
+                && previous.is_none_or(|p| p.view != View::Follow);
+            let chance = match solve {
+                Solve::Every => FOLLOW_EVERY,
+                Solve::Route => FOLLOW_ROUTE,
+                Solve::Shown => 0.0,
+            };
+            if free && stream(9).unit() < chance { View::Follow } else { View::Whole }
+        });
 
         let cell = choices.cell.unwrap_or_else(|| {
             if view == View::Follow {
@@ -313,10 +337,16 @@ mod tests {
         let mut solves = [0; 3];
         let mut web = 0;
         let mut built = 0;
+        let mut followed = [0; 3];
         for seed in 0..5000 {
             let r = Recipe::pick(seed, SCREEN, Choices::default(), previous.as_ref());
-            let range = if r.style == Style::Pipes { 24..=56 } else { 6..=28 };
-            assert!(range.contains(&r.cell), "{r:?}");
+            if r.view == View::Whole {
+                let range = if r.style == Style::Pipes { 24..=56 } else { 6..=28 };
+                assert!(range.contains(&r.cell), "{r:?}");
+            } else {
+                followed[r.solve as usize] += 1;
+                assert!(previous.is_none_or(|p| p.view == View::Whole), "{r:?}");
+            }
             assert!(r.cell as f32 >= r.style.min_pixels(), "{r:?}");
             let (w, h) = r.maze_size(SCREEN);
             assert!(w >= 16 && h >= 16);
@@ -326,12 +356,16 @@ mod tests {
             }
             seen[r.style as usize] = true;
             solves[r.solve as usize] += 1;
-            assert_eq!(r.view, View::Whole);
             web += (r.layout == Layout::Web) as u32;
             built += r.animate_build as u32;
             previous = Some(r);
         }
         assert_eq!(seen, [true; 5]);
+        // 1 in 8 followed, half each way, none with the answer only shown.
+        let [every_followed, route_followed, shown_followed] = followed;
+        assert!((250..375).contains(&every_followed), "{every_followed}");
+        assert!((250..375).contains(&route_followed), "{route_followed}");
+        assert_eq!(shown_followed, 0);
         let [every, route, shown] = solves;
         assert!((2750..3250).contains(&every), "{every}");
         assert!((1000..1500).contains(&route), "{route}");
@@ -361,7 +395,11 @@ mod tests {
 
     #[test]
     fn middle_sizes_are_favoured() {
-        let choices = Choices { style: Some(Style::Walls), ..Default::default() };
+        let choices = Choices {
+            style: Some(Style::Walls),
+            view: Some(View::Whole),
+            ..Default::default()
+        };
         // 6 to 28 pixels on this screen.
         let cells: Vec<u32> =
             (0..10_000).map(|seed| Recipe::pick(seed, SCREEN, choices, None).cell).collect();
@@ -381,6 +419,7 @@ mod tests {
         let screen = Screen { width: 300, height: 190, scale: 4.0 / 3.0 };
         for seed in 0..500 {
             let r = Recipe::pick(seed, screen, Choices::default(), None);
+            assert_eq!(r.view, View::Whole);
             let (w, h) = r.maze_size(screen);
             assert!(w >= 16 && h >= 15, "{r:?}");
         }
@@ -430,8 +469,34 @@ mod tests {
     }
 
     #[test]
-    fn followed_mazes_are_small_and_run_the_route() {
-        let choices = Choices { view: Some(View::Follow), ..Default::default() };
+    fn a_given_cell_size_is_not_followed_unless_asked() {
+        let choices = Choices { cell: Some(4), ..Default::default() };
+        for seed in 0..500 {
+            assert_eq!(Recipe::pick(seed, SCREEN, choices, None).view, View::Whole);
+        }
+    }
+
+    #[test]
+    fn a_followed_view_asked_for_picks_either_solve() {
+        let mut every = 0;
+        for solve in [None, Some(Solve::Shown)] {
+            let choices = Choices { view: Some(View::Follow), solve, ..Default::default() };
+            for seed in 0..500 {
+                let r = Recipe::pick(seed, SCREEN, choices, None);
+                assert_ne!(r.solve, Solve::Shown);
+                every += (r.solve == Solve::Every) as u32;
+            }
+        }
+        assert!((430..570).contains(&every), "{every}");
+    }
+
+    #[test]
+    fn followed_routes_use_small_mazes() {
+        let choices = Choices {
+            view: Some(View::Follow),
+            solve: Some(Solve::Route),
+            ..Default::default()
+        };
         for seed in 0..200 {
             let r = Recipe::pick(seed, SCREEN, choices, None);
             assert_eq!(r.solve, Solve::Route);
