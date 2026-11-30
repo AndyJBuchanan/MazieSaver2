@@ -13,9 +13,9 @@ combination for every maze.
 | Cell size | Random, 3 to 14 points; pipes 12 to 28; middle sizes favoured | Round 1 |
 | Colours | 11 hand-picked palettes, all shown before any repeats; sometimes one generated | Round 1 |
 | Tile type | A walls, B thin lines, C gradient pipes, D neon, E rounded caves | Round 1 |
-| Solve | Animated, or shown already solved | Round 1 |
+| Solve | Every step 60%, route only 25%, shown already solved 15% | Round 1; route only in round 3 |
 | Generation | Animated, or instant; even odds | Round 2 |
-| View | Whole maze, or zoomed and scrolling | Round 3 |
+| View | Whole maze, or zoomed and following | Round 3 |
 | Layout | Current, or as the web version; even odds | Round 2 |
 | Dimension | 2D or 3D | Round 4 |
 
@@ -208,6 +208,29 @@ Apple M5, release build, `--bench`:
     long backtracks (probably for smaller mazes);
   - **the final route only**.
 - Pull back to show the whole maze at the end.
+- The route-only solve is also used in the whole view.
+
+Order, with a watch after each:
+
+1. Route-only solve in both views, and the camera following it. **Done**; see
+   below, watched and accepted for now.
+2. A head that turns corners; it now wipes straight across a cell.
+3. Following every step, speeding up and pulling back in long backtracks.
+4. Add the followed view to the mix, picked by maze size; agree how often.
+
+### Step 1: as built (30 November 2026)
+
+- Route only: a head runs from entrance to exit in the answer colour, with no
+  trace afterwards. In the whole view, 200 cells a second, 6 to 45 s.
+- Followed mazes are about 80 x 50 cells, with 24 cells visible along the longer
+  side of the screen. The head runs at 8 cells a second; a run is limited to 6 to
+  120 s, so long routes go faster.
+- Extra phases: approach (1 s still, then 2 s zooming in on the entrance) and
+  return (3 s zooming back out).
+- `camera.rs` has no graphics calls. It aims at the route averaged 6 cells each
+  way from the head, which rounds off turns without lag, and eases to a stop at
+  the maze's edges.
+- `--view follow` forces it, always with the route-only solve for now.
 
 ## 3D (round 4)
 

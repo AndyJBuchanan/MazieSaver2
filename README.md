@@ -12,8 +12,11 @@ unsure.
 Works on macOS, as a window and as a screensaver. Each maze gets a random recipe:
 cell size (3 to 14 points; pipes 12 to 28), tile type (walls, lines, pipes, neon or caves),
 colours and one of two maze layouts. Half are shown being built, taking 4 to 20
-seconds and shaded by distance from the entrance. The depth-first solve is animated, taking 6 to 90 seconds with the
-answer then traced back from the exit, or is shown already solved. See
+seconds and shaded by distance from the entrance. The depth-first solve shows
+every step (6 to 90 seconds, the answer then traced back from the exit), or a head
+running only the route (6 to 45 seconds), or the answer already shown. A zoomed
+view that follows the route is being tried (`--view follow`; not yet picked at
+random). See
 [the plan](docs/plan.md) and [the backlog](docs/backlog.md).
 
 ## Layout
@@ -46,14 +49,15 @@ Anything not chosen is random:
 | `--palette` | A name from `palette.rs`, or `generated` |
 | `--cell` | Cell size in screen pixels |
 | `--build` | `animated`, `instant` |
-| `--solve` | `animated`, `shown` |
+| `--solve` | `every`, `route`, `shown` |
+| `--view` | `whole`, `follow` (route only) |
 | `--layout` | `current`, `web` |
 | `--seed` | Number of the first maze |
 
 The window prints each maze's recipe; give the same values to see it again.
 Other options: `--novsync`, `--seconds N`, and for `--shot`: `--size WxH`,
 `--scale S` (pixels per point), `--phase NAME` (`start`, `build`, `pause`,
-`clear`, `solve`, `trace` or `hold`; `solve` unless given) and `--at F` (how far
+`clear`, `approach`, `solve`, `trace`, `return` or `hold`; `solve` unless given) and `--at F` (how far
 through that phase, 0 to 1).
 
 If `cargo` is not found, use `~/.cargo/bin/cargo`.
@@ -110,6 +114,8 @@ it with `notarytool` and a keychain profile; that profile has not been tried her
   solving or building, best and worst of three runs.
 - Distance shading doubled the bytes per cell and added about 0.1 ms or less a
   frame in most cases (best of five runs each, before and after).
+- Following a route: 0.7 to 1.0 ms per frame off-screen at 3840x2160, and a
+  steady 60 frames a second in a window.
 - Full screen 2560x1600, pipes, 53x33 cells: a steady 60 frames a second through
   a built round and on to the next.
 - 1000x1000 maze: generated in 47 ms, solved in 8 ms.

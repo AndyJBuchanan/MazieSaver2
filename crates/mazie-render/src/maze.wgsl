@@ -10,7 +10,7 @@ struct View {
     origin: vec2<f32>,      // screen position of the maze's top left, in pixels
     cell_px: f32,           // pixels per cell; need not be a whole number
     inset: f32,             // half a wall's thickness, in cells (walls, lines)
-    style: vec4<f32>,       // x: tile type
+    style: vec4<f32>,       // x: tile type, y: the head's solver state
     head: vec4<f32>,        // cell x, cell y, side entered (0 none), progress
     wall: vec4<f32>,
     floor_colour: vec4<f32>,
@@ -265,7 +265,7 @@ fn fs(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
     let floored = unvisited_colour(reached, shade, view.floor_colour.rgb);
     let tube = unvisited_colour(reached, shade, view.idle.rgb);
     if (is_head(c) && head_covers(f)) {
-        state = 1u;
+        state = u32(view.style.y);
     }
 
     var colour: vec3<f32>;

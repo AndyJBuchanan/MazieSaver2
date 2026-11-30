@@ -7,14 +7,14 @@
 //!
 //! Choices, otherwise random: --style walls|lines|pipes|neon|caves,
 //! --palette NAME|generated, --cell PIXELS, --build animated|instant,
-//! --solve animated|shown, --layout current|web.
+//! --solve every|route|shown, --view whole|follow, --layout current|web.
 //! --seed N picks the first maze.
-//! --phase start|build|pause|clear|solve|trace|hold is where --at applies
-//! (solve unless given).
+//! --phase start|build|pause|clear|approach|solve|trace|return|hold is where --at
+//! applies (solve unless given).
 
 use mazie_core::{Builder, Event, Maze};
 use mazie_render::{
-    Choices, Layout, PALETTES, Phase, Screen, Show, Style, request_device, surface_config, wgpu,
+    Choices, Layout, PALETTES, Phase, Screen, Show, Solve, Style, View, request_device, surface_config, wgpu,
 };
 use std::sync::Arc;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
@@ -209,20 +209,24 @@ fn choices<'a>(value: &impl Fn(&str) -> Option<&'a String>) -> Result<Choices, S
             _ => Err(format!("--build is animated or instant, not {v}")),
         })
         .transpose()?;
-    let animate_solve = value("--solve")
-        .map(|v| match v.as_str() {
-            "animated" => Ok(true),
-            "shown" => Ok(false),
-            _ => Err(format!("--solve is animated or shown, not {v}")),
+    let solve = value("--solve")
+        .map(|v| {
+            Solve::ALL.into_iter().find(|s| s.name() == v).ok_or(format!("unknown solve {v}"))
         })
         .transpose()?;
+    let view = value("--view")
+        .map(|v| View::ALL.into_iter().find(|s| s.name() == v).ok_or(format!("unknown view {v}")))
+        .transpose()?;
+    if view == Some(View::Follow) && solve.is_some_and(|s| s != Solve::Route) {
+        return Err("--view follow only has --solve route so far".into());
+    }
     let layout = value("--layout")
         .map(|v| {
             Layout::ALL.into_iter().find(|l| l.name() == v).ok_or(format!("unknown layout {v}"))
         })
         .transpose()?;
     let cell = value("--cell").and_then(|v| v.parse().ok()).map(|c: u32| c.max(1));
-    Ok(Choices { style, cell, palette, animate_build, animate_solve, layout })
+    Ok(Choices { style, cell, palette, animate_build, solve, view, layout })
 }
 
 /// Time and describe each layout, averaged over a few seeds.
@@ -311,7 +315,10 @@ fn main() -> Result<(), String> {
             choices.animate_build.get_or_insert(true);
         }
         if phase == Phase::Trace {
-            choices.animate_solve.get_or_insert(true);
+            choices.solve.get_or_insert(Solve::Every);
+        }
+        if matches!(phase, Phase::Approach | Phase::Return) {
+            choices.view.get_or_insert(View::Follow);
         }
         let seed = options.seed.unwrap_or(11);
         return offscreen::shot(path, screen, choices, seed, (phase, at));

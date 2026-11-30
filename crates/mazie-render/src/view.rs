@@ -149,7 +149,7 @@ impl MazeView {
             );
         }
 
-        let data = self.uniforms(screen, camera, cells.head);
+        let data = self.uniforms(screen, camera, cells);
         let bytes: Vec<u8> = data.iter().flat_map(|v| v.to_ne_bytes()).collect();
         queue.write_buffer(&self.uniform, 0, &bytes);
 
@@ -172,7 +172,7 @@ impl MazeView {
     }
 
     /// Laid out as `View` in the shader.
-    fn uniforms(&self, screen: (u32, u32), camera: Camera, head: [f32; 4]) -> [f32; UNIFORM_FLOATS] {
+    fn uniforms(&self, screen: (u32, u32), camera: Camera, cells: &Cells) -> [f32; UNIFORM_FLOATS] {
         let cell_px = camera.cell_px;
         let mut origin = [
             screen.0 as f32 * 0.5 - camera.centre[0] * cell_px,
@@ -196,7 +196,8 @@ impl MazeView {
         data[2] = cell_px;
         data[3] = (inset_px / cell_px).min(0.4);
         data[4] = self.recipe.style as u32 as f32;
-        data[8..12].copy_from_slice(&head);
+        data[8..12].copy_from_slice(&cells.head);
+        data[5] = cells.head_state as f32;
         let p = self.recipe.palette;
         let colours =
             [p.wall, p.floor, p.visited, p.dead, p.path, p.tube_idle(), p.near, p.far];

@@ -1,6 +1,6 @@
 //! Drawing without a window: timing, and pictures for checking the output.
 
-use mazie_render::{Choices, Phase, Screen, Show, Style, request_device, wgpu};
+use mazie_render::{Choices, Phase, Screen, Show, Solve, Style, View, request_device, wgpu};
 use std::time::Instant;
 
 const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
@@ -35,21 +35,27 @@ pub fn bench() -> Result<(), String> {
     let styles = Style::ALL.map(|s| (s, 12));
     // Then the largest mazes: tiny cells, down to less than a pixel each.
     for (style, cell) in styles.into_iter().chain([(Style::Walls, 6), (Style::Walls, 2), (Style::Walls, 1)]) {
-        let mut times = [0.0; 2];
+        let mut times = [0.0; 3];
         let mut size = (0, 0);
-        // While solving, then while growing a maze from the middle of its build.
-        for (time, building) in times.iter_mut().zip([false, true]) {
+        // While solving, while growing a maze from the middle of its build, and
+        // while following (a maze of its own, smaller size).
+        for (i, time) in times.iter_mut().enumerate() {
+            let (building, following) = (i == 1, i == 2);
             let choices = Choices {
                 style: Some(style),
-                cell: Some(cell),
+                cell: (!following).then_some(cell),
                 palette: Some(0),
                 animate_build: Some(building),
-                animate_solve: Some(true),
+                solve: (!following).then_some(Solve::Every),
+                view: following.then_some(View::Follow),
                 layout: None,
             };
             let mut show = Show::new(&device, FORMAT, screen, choices, 1);
             if building {
                 show.skip_to(Phase::Build, 0.5);
+            }
+            if following {
+                show.skip_to(Phase::Solve, 0.5);
             }
             let frames = 300;
             let started = Instant::now();
@@ -61,15 +67,19 @@ pub fn bench() -> Result<(), String> {
                 device.poll(wgpu::PollType::wait_indefinitely()).map_err(|e| e.to_string())?;
             }
             *time = started.elapsed().as_secs_f64() * 1e3 / frames as f64;
-            size = show.size();
+            if !following {
+                size = show.size();
+            }
         }
         println!(
-            "{} {}x{} at {sw}x{sh}: {:.2} ms per frame while solving, {:.2} while building",
+            "{} {}x{} at {sw}x{sh}: {:.2} ms per frame while solving, {:.2} while building, \
+             {:.2} following",
             style.name(),
             size.0,
             size.1,
             times[0],
-            times[1]
+            times[1],
+            times[2]
         );
     }
     Ok(())

@@ -19,7 +19,7 @@ Wishes from Andy, not yet built. [The plan](plan.md) gives their order.
 
 - [ ] Surface textures, especially for larger cells and 3D.
 - [ ] Zoomed, scrolling view for smaller mazes that follows the solve in real
-      time. Probably the main 3D view.
+      time. Probably the main 3D view. Route-only following can be tried.
 - [ ] Fancy 3D versions.
 - [ ] More 2D styles, including the web version's gradient pipes
       ([how they were drawn](web-version.md)).

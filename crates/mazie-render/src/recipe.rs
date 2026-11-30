@@ -10,6 +10,16 @@ const STEPS_PER_SECOND: f64 = 2000.0;
 const SHORTEST_SOLVE: f64 = 6.0;
 const LONGEST_SOLVE: f64 = 90.0;
 
+/// A head running only the route, in the whole view.
+const ROUTE_CELLS_PER_SECOND: f64 = 200.0;
+const LONGEST_ROUTE: f64 = 45.0;
+/// The same when the camera follows it.
+const FOLLOWED_CELLS_PER_SECOND: f64 = 8.0;
+const LONGEST_FOLLOWED: f64 = 120.0;
+
+/// A followed maze has this many cells along the screen's longer side.
+const FOLLOWED_ACROSS: f32 = 80.0;
+
 const BUILD_CELLS_PER_SECOND: f64 = 4000.0;
 const SHORTEST_BUILD: f64 = 4.0;
 const LONGEST_BUILD: f64 = 20.0;
@@ -60,6 +70,49 @@ impl Style {
     }
 }
 
+/// How the solve is shown.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Solve {
+    /// Exploring, wrong turns and all, then tracing the answer.
+    Every,
+    /// A head running the answer from entrance to exit.
+    Route,
+    /// The answer appears at once.
+    Shown,
+}
+
+impl Solve {
+    pub const ALL: [Solve; 3] = [Solve::Every, Solve::Route, Solve::Shown];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Solve::Every => "every",
+            Solve::Route => "route",
+            Solve::Shown => "shown",
+        }
+    }
+}
+
+/// What the camera does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum View {
+    /// The whole maze throughout.
+    Whole,
+    /// Close in on the solver and follow it. Only the route-only solve so far.
+    Follow,
+}
+
+impl View {
+    pub const ALL: [View; 2] = [View::Whole, View::Follow];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            View::Whole => "whole",
+            View::Follow => "follow",
+        }
+    }
+}
+
 /// The screen being drawn on.
 #[derive(Clone, Copy, Debug)]
 pub struct Screen {
@@ -78,7 +131,9 @@ pub struct Choices {
     /// Index into `PALETTES`; past the end means generated.
     pub palette: Option<usize>,
     pub animate_build: Option<bool>,
-    pub animate_solve: Option<bool>,
+    pub solve: Option<Solve>,
+    /// Not yet picked at random: whole unless asked for.
+    pub view: Option<View>,
     pub layout: Option<Layout>,
 }
 
@@ -94,7 +149,8 @@ pub struct Recipe {
     pub wall: f32,
     /// Whether the maze is shown being built.
     pub animate_build: bool,
-    pub animate_solve: bool,
+    pub solve: Solve,
+    pub view: View,
     pub layout: Layout,
     /// One bit per hand-picked palette shown since the last full round.
     used_palettes: u32,
@@ -150,7 +206,13 @@ impl Recipe {
             used_palettes |= 1 << i;
         }
 
+        let view = choices.view.unwrap_or(View::Whole);
+
         let cell = choices.cell.unwrap_or_else(|| {
+            if view == View::Follow {
+                let across = screen.width.max(screen.height) as f32;
+                return (across / FOLLOWED_ACROSS).max(style.min_pixels()).round() as u32;
+            }
             let fits = screen.width.min(screen.height) as f32 / MIN_CELLS;
             let (smallest, largest) = style.points();
             let high = (largest * screen.scale).min(fits).max(1.0);
@@ -170,7 +232,15 @@ impl Recipe {
             palette,
             wall: 0.15 + 0.15 * stream(5).unit(),
             animate_build: choices.animate_build.unwrap_or_else(|| stream(8).unit() < 0.5),
-            animate_solve: choices.animate_solve.unwrap_or_else(|| stream(6).unit() < 0.85),
+            solve: match view {
+                View::Follow => Solve::Route,
+                View::Whole => choices.solve.unwrap_or_else(|| match stream(6).unit() {
+                    x if x < 0.6 => Solve::Every,
+                    x if x < 0.85 => Solve::Route,
+                    _ => Solve::Shown,
+                }),
+            },
+            view,
             layout: choices
                 .layout
                 .unwrap_or_else(|| Layout::ALL[stream(7).below(Layout::ALL.len())]),
@@ -185,13 +255,14 @@ impl Recipe {
 
     pub fn describe(&self) -> String {
         format!(
-            "seed {} style {} cell {} palette {} build {} solve {} layout {}",
+            "seed {} style {} cell {} palette {} build {} solve {} view {} layout {}",
             self.seed,
             self.style.name(),
             self.cell,
             self.palette.name,
             if self.animate_build { "animated" } else { "instant" },
-            if self.animate_solve { "animated" } else { "shown" },
+            self.solve.name(),
+            self.view.name(),
             self.layout.name()
         )
     }
@@ -200,6 +271,15 @@ impl Recipe {
 /// How long to spend animating a solve of this many steps.
 pub fn solve_seconds(steps: usize) -> f64 {
     (steps as f64 / STEPS_PER_SECOND).clamp(SHORTEST_SOLVE, LONGEST_SOLVE)
+}
+
+/// How long a head takes to run a route of this many cells.
+pub fn route_seconds(cells: usize, view: View) -> f64 {
+    let (rate, longest) = match view {
+        View::Whole => (ROUTE_CELLS_PER_SECOND, LONGEST_ROUTE),
+        View::Follow => (FOLLOWED_CELLS_PER_SECOND, LONGEST_FOLLOWED),
+    };
+    (cells as f64 / rate).clamp(SHORTEST_SOLVE, longest)
 }
 
 /// How long to spend showing a maze of this many cells being built.
@@ -222,7 +302,7 @@ mod tests {
     fn picks_stay_in_range_and_do_not_repeat() {
         let mut previous: Option<Recipe> = None;
         let mut seen = [false; 5];
-        let mut shown = 0;
+        let mut solves = [0; 3];
         let mut web = 0;
         let mut built = 0;
         for seed in 0..5000 {
@@ -237,12 +317,16 @@ mod tests {
                 assert!(r.palette.name == "generated" || p.palette.name != r.palette.name);
             }
             seen[r.style as usize] = true;
-            shown += !r.animate_solve as u32;
+            solves[r.solve as usize] += 1;
+            assert_eq!(r.view, View::Whole);
             web += (r.layout == Layout::Web) as u32;
             built += r.animate_build as u32;
             previous = Some(r);
         }
         assert_eq!(seen, [true; 5]);
+        let [every, route, shown] = solves;
+        assert!((2750..3250).contains(&every), "{every}");
+        assert!((1000..1500).contains(&route), "{route}");
         assert!((500..1000).contains(&shown), "{shown}");
         assert!((2200..2800).contains(&web), "{web}");
         assert!((2200..2800).contains(&built), "{built}");
@@ -301,11 +385,12 @@ mod tests {
             cell: Some(40),
             palette: Some(2),
             animate_build: Some(true),
-            animate_solve: Some(false),
+            solve: Some(Solve::Shown),
+            view: None,
             layout: Some(Layout::Web),
         };
         let r = Recipe::pick(1, SCREEN, choices, None);
-        assert_eq!((r.style, r.cell, r.palette, r.animate_solve), (Style::Pipes, 40, PALETTES[2], false));
+        assert_eq!((r.style, r.cell, r.palette, r.solve), (Style::Pipes, 40, PALETTES[2], Solve::Shown));
         assert_eq!((r.layout, r.animate_build), (Layout::Web, true));
         let free = Choices::default();
         assert_eq!(
@@ -325,7 +410,8 @@ mod tests {
                 cell: Some(r.cell),
                 palette: Some(palette.unwrap_or(PALETTES.len())),
                 animate_build: Some(r.animate_build),
-                animate_solve: Some(r.animate_solve),
+                solve: Some(r.solve),
+                view: Some(r.view),
                 layout: Some(r.layout),
             };
             let again = Recipe::pick(seed, SCREEN, choices, None);
@@ -333,6 +419,19 @@ mod tests {
             assert_eq!((again.palette, again.wall), (r.palette, r.wall));
             previous = Some(r);
         }
+    }
+
+    #[test]
+    fn followed_mazes_are_small_and_run_the_route() {
+        let choices = Choices { view: Some(View::Follow), ..Default::default() };
+        for seed in 0..200 {
+            let r = Recipe::pick(seed, SCREEN, choices, None);
+            assert_eq!(r.solve, Solve::Route);
+            let (w, h) = r.maze_size(SCREEN);
+            assert!((75..=85).contains(&w) && (45..=55).contains(&h), "{w}x{h}");
+        }
+        assert_eq!([100, 4_000, 100_000].map(|n| route_seconds(n, View::Whole)), [6.0, 20.0, 45.0]);
+        assert_eq!([20, 400, 5_000].map(|n| route_seconds(n, View::Follow)), [6.0, 50.0, 120.0]);
     }
 
     #[test]

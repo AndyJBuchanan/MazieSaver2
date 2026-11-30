@@ -1,7 +1,7 @@
 //! The slideshow: play a maze to its recipe, then move on.
 
 use crate::playback::{Phase, Playback};
-use crate::{Camera, Choices, MazeView, Recipe, Screen};
+use crate::{Choices, MazeView, Recipe, Screen};
 use mazie_core::{Builder, Maze};
 use std::sync::mpsc;
 
@@ -89,7 +89,7 @@ impl Show {
         }
     }
 
-    /// Draw the whole maze into `target`.
+    /// Draw the maze into `target`.
     pub fn draw(
         &mut self,
         queue: &wgpu::Queue,
@@ -97,7 +97,7 @@ impl Show {
         target: &wgpu::TextureView,
         screen: (u32, u32),
     ) {
-        let camera = Camera::whole(self.size(), screen);
+        let camera = self.current.camera(screen);
         self.view.draw(queue, encoder, target, screen, camera, &mut self.current.cells);
     }
 }

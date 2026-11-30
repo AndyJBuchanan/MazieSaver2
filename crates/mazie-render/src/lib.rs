@@ -1,5 +1,6 @@
 //! wgpu drawing and playback. Knows nothing about windows or screensavers.
 
+mod camera;
 mod palette;
 mod playback;
 mod recipe;
@@ -9,7 +10,7 @@ mod view;
 pub use mazie_core::Layout;
 pub use palette::{PALETTES, Palette};
 pub use playback::Phase;
-pub use recipe::{Choices, Recipe, Screen, Style, solve_seconds};
+pub use recipe::{Choices, Recipe, Screen, Solve, Style, View, solve_seconds};
 pub use show::Show;
 pub use view::Camera;
 use view::MazeView;

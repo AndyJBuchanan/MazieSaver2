@@ -1,7 +1,12 @@
-//! One maze's round: build, pause, clear, solve, trace, hold. It keeps the cell
-//! data up to date for the renderer. No GPU calls.
+//! One maze's round: build, pause, clear, solve, trace, hold, with the camera
+//! moving in and back out if it follows. It keeps the cell data up to date for
+//! the renderer. No GPU calls.
 
-use crate::recipe::{Recipe, build_seconds, solve_seconds, trace_seconds};
+use crate::camera::{Track, between};
+use crate::recipe::{
+    Recipe, Solve, View, build_seconds, route_seconds, solve_seconds, trace_seconds,
+};
+use crate::view::Camera;
 use mazie_core::{BOTTOM, Build, Builder, Event, LEFT, Maze, RIGHT, TOP};
 
 /// Bits 4 and 5 of a cell: visited, abandoned or on the route.
@@ -14,6 +19,11 @@ const START_SECONDS: f64 = 1.5;
 /// The built maze, before clearing.
 const PAUSE_SECONDS: f64 = 1.5;
 const CLEAR_SECONDS: f64 = 1.5;
+/// The camera's move in to the entrance, after a moment on the whole maze.
+const APPROACH_SECONDS: f64 = 3.0;
+const STILL_SECONDS: f64 = 1.0;
+/// Its move back out.
+const RETURN_SECONDS: f64 = 3.0;
 /// How long the answer stays up, after an animated solve and when only shown.
 const HOLD_SECONDS: f64 = 4.0;
 const SHOWN_SECONDS: f64 = 8.0;
@@ -25,19 +35,23 @@ pub enum Phase {
     Build,
     Pause,
     Clear,
+    Approach,
     Solve,
     Trace,
+    Return,
     Hold,
 }
 
 impl Phase {
-    pub const ALL: [Phase; 7] = [
+    pub const ALL: [Phase; 9] = [
         Phase::Start,
         Phase::Build,
         Phase::Pause,
         Phase::Clear,
+        Phase::Approach,
         Phase::Solve,
         Phase::Trace,
+        Phase::Return,
         Phase::Hold,
     ];
 
@@ -47,8 +61,10 @@ impl Phase {
             Phase::Build => "build",
             Phase::Pause => "pause",
             Phase::Clear => "clear",
+            Phase::Approach => "approach",
             Phase::Solve => "solve",
             Phase::Trace => "trace",
+            Phase::Return => "return",
             Phase::Hold => "hold",
         }
     }
@@ -62,6 +78,8 @@ pub(crate) struct Cells {
     pub texels: Vec<[u8; 2]>,
     /// Cell x, cell y, side entered (0 for none), progress.
     pub head: [f32; 4],
+    /// The solver state the head fills its cell with.
+    pub head_state: u8,
     /// Rows changed since the last upload.
     dirty: Option<(usize, usize)>,
     /// The distance that gets the far build colour.
@@ -72,7 +90,15 @@ impl Cells {
     fn new(maze: &Maze) -> Cells {
         let (width, height) = (maze.width, maze.height);
         let texels = maze.cells.iter().map(|&c| [c, 0]).collect();
-        Cells { width, height, texels, head: [0.0; 4], dirty: Some((0, height - 1)), farthest: 1 }
+        Cells {
+            width,
+            height,
+            texels,
+            head: [0.0; 4],
+            head_state: 1,
+            dirty: Some((0, height - 1)),
+            farthest: 1,
+        }
     }
 
     pub fn take_dirty(&mut self) -> Option<(usize, usize)> {
@@ -153,8 +179,10 @@ pub(crate) struct Playback {
     pub recipe: Recipe,
     pub cells: Cells,
     events: Vec<Event>,
-    /// Where the route starts in `events`.
+    /// Where the route starts in `events`. It runs from the exit back.
     route: usize,
+    /// What the camera follows, if it does.
+    track: Option<Track>,
     /// Present until the build has been shown.
     builder: Option<Builder>,
     phase: Phase,
@@ -172,22 +200,54 @@ impl Playback {
         if builder.is_some() {
             cells.farthest = maze.farthest().max(1);
         }
-        let first = if builder.is_some() { Phase::Start } else { Phase::Solve };
-        let mut playback =
-            Playback { recipe, cells, events, route, builder, phase: first, time: 0.0, done: 0 };
+        let first = if builder.is_some() { Phase::Start } else { Phase::Approach };
+        let track = (recipe.view == View::Follow).then(|| {
+            let centres = events[route..].iter().rev().map(|&e| {
+                let (Event::Path(c) | Event::Visit(c) | Event::Abandon(c)) = e;
+                let c = c as usize;
+                [(c % maze.width) as f64 + 0.5, (c / maze.width) as f64 + 0.5]
+            });
+            Track::new(centres.collect())
+        });
+        let mut playback = Playback {
+            recipe,
+            cells,
+            events,
+            route,
+            track,
+            builder,
+            phase: first,
+            time: 0.0,
+            done: 0,
+        };
         playback.enter(first);
         playback
     }
 
+    /// Start a phase, or the next one this round has.
     fn enter(&mut self, phase: Phase) {
-        (self.phase, self.time, self.done) = (phase, 0.0, 0);
-        // A solve that is only shown appears all at once.
-        if phase == Phase::Solve && !self.recipe.animate_solve {
-            for &event in &self.events {
-                self.cells.solve(event);
+        let phase = match phase {
+            Phase::Approach if self.track.is_none() => Phase::Solve,
+            Phase::Trace if self.recipe.solve != Solve::Every => Phase::Return,
+            other => other,
+        };
+        let phase = match phase {
+            // A solve that is only shown appears all at once.
+            Phase::Solve if self.recipe.solve == Solve::Shown => {
+                for &event in &self.events {
+                    self.cells.solve(event);
+                }
+                Phase::Hold
             }
-            self.phase = Phase::Hold;
-        }
+            Phase::Return if self.track.is_none() => Phase::Hold,
+            other => other,
+        };
+        (self.phase, self.time, self.done) = (phase, 0.0, 0);
+    }
+
+    /// Cells on the route.
+    fn route_cells(&self) -> usize {
+        self.events.len() - self.route
     }
 
     /// How long the current phase lasts.
@@ -197,10 +257,36 @@ impl Playback {
             Phase::Build => build_seconds(self.cells.texels.len()),
             Phase::Pause => PAUSE_SECONDS,
             Phase::Clear => CLEAR_SECONDS,
+            Phase::Approach => APPROACH_SECONDS,
+            Phase::Solve if self.recipe.solve == Solve::Route => {
+                route_seconds(self.route_cells(), self.recipe.view)
+            }
             Phase::Solve => solve_seconds(self.route),
-            Phase::Trace => trace_seconds(self.events.len() - self.route),
-            Phase::Hold if self.recipe.animate_solve => HOLD_SECONDS,
-            Phase::Hold => SHOWN_SECONDS,
+            Phase::Trace => trace_seconds(self.route_cells()),
+            Phase::Return => RETURN_SECONDS,
+            Phase::Hold if self.recipe.solve == Solve::Shown => SHOWN_SECONDS,
+            Phase::Hold => HOLD_SECONDS,
+        }
+    }
+
+    /// Where the camera is now.
+    pub fn camera(&self, screen: (u32, u32)) -> Camera {
+        let maze = (self.cells.width, self.cells.height);
+        let whole = Camera::whole(maze, screen);
+        let Some(track) = &self.track else { return whole };
+        // The head's tip is half a cell behind its cell's place on the track.
+        let at = |progress: f64| {
+            track.follow(progress * self.route_cells() as f64 - 0.5, maze, screen)
+        };
+        let progress = (self.time / self.length()).min(1.0);
+        match self.phase {
+            Phase::Approach => {
+                let moving = (self.time - STILL_SECONDS) / (APPROACH_SECONDS - STILL_SECONDS);
+                between(whole, at(0.0), moving)
+            }
+            Phase::Solve => at(progress),
+            Phase::Return => between(whole, at(1.0), 1.0 - progress),
+            _ => whole,
         }
     }
 
@@ -227,9 +313,10 @@ impl Playback {
                 self.cells.clear_rows(self.done..target);
                 self.done = target;
             }
+            Phase::Solve if self.recipe.solve == Solve::Route => self.run_route(progress),
             Phase::Solve => self.play_events(0, self.route, progress),
             Phase::Trace => self.play_events(self.route, self.events.len(), progress),
-            Phase::Start | Phase::Pause | Phase::Hold => {}
+            Phase::Start | Phase::Pause | Phase::Approach | Phase::Return | Phase::Hold => {}
         }
         if progress < 1.0 {
             return false;
@@ -241,9 +328,11 @@ impl Playback {
                 Phase::Pause
             }
             Phase::Pause => Phase::Clear,
-            Phase::Clear => Phase::Solve,
+            Phase::Clear => Phase::Approach,
+            Phase::Approach => Phase::Solve,
             Phase::Solve => Phase::Trace,
-            Phase::Trace => Phase::Hold,
+            Phase::Trace => Phase::Return,
+            Phase::Return => Phase::Hold,
             Phase::Hold => return true,
         };
         self.enter(next);
@@ -262,6 +351,24 @@ impl Playback {
             Some(&Event::Visit(c)) => Some((c as usize, position.fract() as f32)),
             _ => None,
         };
+        self.cells.set_head(head);
+    }
+
+    /// Run the head along the route from the entrance, as far as `progress`.
+    fn run_route(&mut self, progress: f64) {
+        let position = progress * self.route_cells() as f64;
+        let target = position as usize;
+        let last = self.events.len() - 1;
+        for k in self.done..target {
+            self.cells.solve(self.events[last - k]);
+        }
+        self.done = target;
+        let head = (target < self.route_cells()).then(|| match self.events[last - target] {
+            Event::Path(c) | Event::Visit(c) | Event::Abandon(c) => {
+                (c as usize, position.fract() as f32)
+            }
+        });
+        self.cells.head_state = 3;
         self.cells.set_head(head);
     }
 
@@ -288,10 +395,17 @@ mod tests {
     const HEIGHT: usize = 60;
     const FRAME: f64 = 1.0 / 60.0;
 
-    fn round(build: bool, solve: bool, layout: Layout, seed: u64) -> (Maze, Playback) {
+    const SCREEN: (u32, u32) = (900, 600);
+
+    fn round(build: bool, solve: Solve, layout: Layout, seed: u64) -> (Maze, Playback) {
+        viewed(build, solve, View::Whole, layout, seed)
+    }
+
+    fn viewed(build: bool, solve: Solve, view: View, layout: Layout, seed: u64) -> (Maze, Playback) {
         let choices = Choices {
             animate_build: Some(build),
-            animate_solve: Some(solve),
+            solve: Some(solve),
+            view: Some(view),
             layout: Some(layout),
             ..Default::default()
         };
@@ -333,7 +447,7 @@ mod tests {
     #[test]
     fn built_round_plays_every_phase() {
         for layout in Layout::ALL {
-            let (maze, mut playback) = round(true, true, layout, 5);
+            let (maze, mut playback) = round(true, Solve::Every, layout, 5);
             let open = playback.cells.texels.iter().filter(|&&c| c != [0, 0]).count();
             assert_eq!(open, 2, "only the openings to start with");
             let mut phases = Vec::new();
@@ -359,7 +473,8 @@ mod tests {
                     _ => {}
                 }
             });
-            assert_eq!(phases, Phase::ALL);
+            use Phase as P;
+            assert_eq!(phases, [P::Start, P::Build, P::Pause, P::Clear, P::Solve, P::Trace, P::Hold]);
             assert_eq!(playback.cells.texels, solved(&maze));
             assert_eq!(playback.cells.head, [0.0; 4]);
         }
@@ -367,7 +482,7 @@ mod tests {
 
     #[test]
     fn instant_build_starts_at_the_solve() {
-        let (maze, mut playback) = round(false, true, Layout::Current, 5);
+        let (maze, mut playback) = round(false, Solve::Every, Layout::Current, 5);
         assert_eq!(playback.cells.texels, Cells::new(&maze).texels);
         let mut phases = Vec::new();
         play(&mut playback, |p| phases.push(p.phase));
@@ -377,11 +492,11 @@ mod tests {
 
     #[test]
     fn shown_solve_appears_at_once() {
-        let (maze, mut playback) = round(false, false, Layout::Current, 5);
+        let (maze, mut playback) = round(false, Solve::Shown, Layout::Current, 5);
         assert_eq!(playback.cells.texels, solved(&maze));
         assert!((play(&mut playback, |_| {}) - SHOWN_SECONDS).abs() < 0.05);
 
-        let (maze, mut playback) = round(true, false, Layout::Current, 5);
+        let (maze, mut playback) = round(true, Solve::Shown, Layout::Current, 5);
         let mut phases = Vec::new();
         play(&mut playback, |p| phases.push(p.phase));
         assert_eq!(phases, [Phase::Start, Phase::Build, Phase::Pause, Phase::Clear, Phase::Hold]);
@@ -391,11 +506,11 @@ mod tests {
     #[test]
     fn skipping_matches_playing() {
         for phase in [Phase::Build, Phase::Clear, Phase::Solve, Phase::Trace] {
-            let (_, mut skipped) = round(true, true, Layout::Current, 8);
+            let (_, mut skipped) = round(true, Solve::Every, Layout::Current, 8);
             skipped.skip_to(phase, 0.5);
             assert_eq!(skipped.phase, phase);
 
-            let (_, mut played) = round(true, true, Layout::Current, 8);
+            let (_, mut played) = round(true, Solve::Every, Layout::Current, 8);
             while played.phase < phase {
                 played.advance(FRAME);
             }
@@ -406,6 +521,83 @@ mod tests {
             let pairs = skipped.cells.texels.iter().zip(&played.cells.texels);
             // Rounding may leave the two a step apart.
             assert!(pairs.filter(|(a, b)| a != b).count() <= 2, "{phase:?}");
+        }
+    }
+
+    #[test]
+    fn route_only_runs_from_entrance_to_exit() {
+        let (maze, mut playback) = round(false, Solve::Route, Layout::Web, 5);
+        let path = |p: &Playback| {
+            p.cells.texels.iter().filter(|t| (t[0] & STATE) >> 4 == 3).count()
+        };
+        playback.skip_to(Phase::Solve, 0.5);
+        // The marked cells join up from the entrance, and nothing else is marked.
+        let marked = |c: usize| playback.cells.texels[c][0] & STATE != 0;
+        let mut seen = vec![false; maze.cells.len()];
+        let mut todo = vec![maze.entrance];
+        let mut joined = 0;
+        while let Some(c) = todo.pop() {
+            if marked(c) && !seen[c] {
+                seen[c] = true;
+                joined += 1;
+                todo.extend(maze.open_neighbours(c));
+            }
+        }
+        assert_eq!(joined, path(&playback));
+        assert!(joined > 0 && joined < playback.route_cells());
+        assert_eq!(playback.cells.head_state, 3);
+        assert_ne!(playback.cells.head, [0.0; 4]);
+
+        let (_, mut playback) = round(false, Solve::Route, Layout::Web, 5);
+        let mut phases = Vec::new();
+        play(&mut playback, |p| phases.push(p.phase));
+        assert_eq!(phases, [Phase::Solve, Phase::Hold]);
+        assert_eq!(path(&playback), playback.route_cells());
+        let visited = playback.cells.texels.iter().filter(|t| t[0] & STATE != 0).count();
+        assert_eq!(visited, playback.route_cells());
+    }
+
+    #[test]
+    fn followed_round_keeps_the_head_in_view_without_jumps() {
+        for (build, seed) in [(true, 1), (false, 2), (false, 3), (false, 4), (false, 5)] {
+            let (_, mut playback) = viewed(build, Solve::Route, View::Follow, Layout::Web, seed);
+            let mut phases = Vec::new();
+            let whole = playback.camera(SCREEN);
+            let mut last = whole;
+            loop {
+                if phases.last() != Some(&playback.phase) {
+                    phases.push(playback.phase);
+                }
+                if playback.advance(FRAME) {
+                    break;
+                }
+                let camera = playback.camera(SCREEN);
+                // The middle moves little on screen, and the zoom changes
+                // little, from one frame to the next.
+                let moved = (0..2)
+                    .map(|k| (camera.centre[k] - last.centre[k]).abs() * camera.cell_px)
+                    .fold(0.0, f32::max);
+                assert!(moved < 30.0, "moved {moved} in {:?}", playback.phase);
+                assert!((camera.cell_px / last.cell_px).ln().abs() < 0.03, "{:?}", playback.phase);
+                last = camera;
+
+                let [x, y, side, _] = playback.cells.head;
+                if playback.phase == Phase::Solve && side > 0.0 {
+                    for (k, cell) in [x, y].into_iter().enumerate() {
+                        let from_middle = (cell + 0.5 - camera.centre[k]) * camera.cell_px;
+                        let half = [SCREEN.0, SCREEN.1][k] as f32 / 2.0;
+                        assert!(from_middle.abs() < half - camera.cell_px, "head off screen");
+                    }
+                }
+            }
+            use Phase as P;
+            let expected: &[Phase] = if build {
+                &[P::Start, P::Build, P::Pause, P::Clear, P::Approach, P::Solve, P::Return, P::Hold]
+            } else {
+                &[P::Approach, P::Solve, P::Return, P::Hold]
+            };
+            assert_eq!(phases, expected);
+            assert_eq!((last.centre, last.cell_px, last.snap), (whole.centre, whole.cell_px, true));
         }
     }
 }
