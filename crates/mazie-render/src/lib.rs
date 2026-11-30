@@ -5,8 +5,9 @@ mod recipe;
 mod show;
 mod view;
 
+pub use mazie_core::Layout;
 pub use palette::{PALETTES, Palette};
-pub use recipe::{Choices, Recipe, Screen, Style};
+pub use recipe::{Choices, Recipe, Screen, Style, solve_seconds};
 pub use show::Show;
 pub use view::{Camera, MazeView};
 pub use wgpu;

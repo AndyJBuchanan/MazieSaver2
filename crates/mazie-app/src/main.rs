@@ -5,12 +5,13 @@
 //! mazie-app --shot FILE.png [choices] [--size WxH] [--scale S] [--at FRACTION]
 //!
 //! Choices, otherwise random: --style walls|lines|pipes|neon|caves,
-//! --palette NAME|generated, --cell PIXELS, --solve animated|shown.
+//! --palette NAME|generated, --cell PIXELS, --solve animated|shown,
+//! --layout current|web.
 //! --seed N picks the first maze.
 
-use mazie_core::Maze;
+use mazie_core::{Event, Maze};
 use mazie_render::{
-    Choices, PALETTES, Screen, Show, Style, request_device, surface_config, wgpu,
+    Choices, Layout, PALETTES, Screen, Show, Style, request_device, surface_config, wgpu,
 };
 use std::sync::Arc;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
@@ -205,8 +206,51 @@ fn choices<'a>(value: &impl Fn(&str) -> Option<&'a String>) -> Result<Choices, S
             _ => Err(format!("--solve is animated or shown, not {v}")),
         })
         .transpose()?;
+    let layout = value("--layout")
+        .map(|v| {
+            Layout::ALL.into_iter().find(|l| l.name() == v).ok_or(format!("unknown layout {v}"))
+        })
+        .transpose()?;
     let cell = value("--cell").and_then(|v| v.parse().ok()).map(|c: u32| c.max(1));
-    Ok(Choices { style, cell, palette, animate_solve })
+    Ok(Choices { style, cell, palette, animate_solve, layout })
+}
+
+/// Time and describe each layout, averaged over a few seeds.
+fn generator_bench() {
+    const SEEDS: u64 = 5;
+    for (w, h) in [(216, 140), (504, 327), (1000, 1000), (2000, 2000), (3840, 2160)] {
+        for layout in Layout::ALL {
+            let (mut generate, mut solve) = (0.0, 0.0);
+            let (mut stragglers, mut dead_ends, mut route, mut events) = (0, 0, 0, 0);
+            for seed in 1..=SEEDS {
+                let started = Instant::now();
+                let maze = Maze::generate_with(w, h, seed, layout);
+                generate += started.elapsed().as_secs_f64() * 1e3;
+                let started = Instant::now();
+                let solution = maze.solve_depth_first();
+                solve += started.elapsed().as_secs_f64() * 1e3;
+                stragglers += maze.stragglers;
+                // The entrance and exit openings count as sides, as drawn.
+                dead_ends += maze.cells.iter().filter(|c| c.count_ones() == 1).count();
+                route += solution.iter().filter(|e| matches!(e, Event::Path(_))).count();
+                events += solution.len();
+            }
+            let n = SEEDS as f64;
+            let cells = n * (w * h) as f64;
+            println!(
+                "{w}x{h} {:<7}: generate {:.1} ms, solve {:.1} ms, stragglers {:.3}%, \
+                 dead ends {:.1}%, route {:.1}%, steps {:.0}, animation {:.0} s",
+                layout.name(),
+                generate / n,
+                solve / n,
+                100.0 * stragglers as f64 / cells,
+                100.0 * dead_ends as f64 / cells,
+                100.0 * route as f64 / cells,
+                events as f64 / n,
+                mazie_render::solve_seconds((events as u64 / SEEDS) as usize),
+            );
+        }
+    }
 }
 
 fn main() -> Result<(), String> {
@@ -222,19 +266,7 @@ fn main() -> Result<(), String> {
     };
 
     if flag("--bench") {
-        for (w, h) in [(216, 140), (504, 327), (1000, 1000), (2000, 2000)] {
-            let started = Instant::now();
-            let maze = Maze::generate(w, h, 1);
-            let generate = started.elapsed();
-            let started = Instant::now();
-            let events = maze.solve_depth_first();
-            println!(
-                "{w}x{h}: generate {:.1} ms, solve {:.1} ms ({} events)",
-                generate.as_secs_f64() * 1e3,
-                started.elapsed().as_secs_f64() * 1e3,
-                events.len()
-            );
-        }
+        generator_bench();
         return offscreen::bench();
     }
     if let Some(path) = value("--shot") {

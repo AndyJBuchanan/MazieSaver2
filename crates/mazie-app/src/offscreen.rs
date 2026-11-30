@@ -40,6 +40,7 @@ pub fn bench() -> Result<(), String> {
             cell: Some(cell),
             palette: Some(0),
             animate_solve: Some(true),
+            layout: None,
         };
         let mut show = Show::new(&device, FORMAT, screen, choices, 1);
         let frames = 300;

@@ -16,11 +16,11 @@ combination for every maze.
 | Solve | Animated, or shown already solved | Round 1 |
 | Generation | Animated, or instant | Round 2 |
 | View | Whole maze, or zoomed and scrolling | Round 3 |
+| Layout | Current, or as the web version; even odds | Round 2 |
 | Dimension | 2D or 3D | Round 4 |
 
 Later candidates: circuit board, beads and raised block tiles; surface textures,
-for larger cells and 3D; dead-end filling and other solvers; the web version's
-maze layout; other cell shapes.
+for larger cells and 3D; dead-end filling and other solvers; other cell shapes.
 
 Each maze gets a **recipe**: one seeded record of all the choices, so any round
 can be replayed. The sequencer is plain code with no graphics or OS calls. It:
@@ -71,16 +71,10 @@ To bring it back, in 2D first and 3D later:
 - A second one-byte texture holds the distance shading. It also allows "colour
   by distance" as a look.
 
-## Web maze layout (agreed, not round 1)
+## Web maze layout
 
-To be added as a variation the sequencer can choose: no random pre-linking, and
-directions shuffled evenly. **Test it first**, before it joins the mix:
-
-- performance: generation time on big mazes, against the current generator;
-- efficacy: always a perfect maze, and whether the result looks and solves
-  well, compared side by side.
-
-Round 2, with the other generator work, is the natural place.
+In the mix since round 2: no random pre-linking, and directions shuffled evenly.
+It was tested first; see the results below.
 
 ## Round 2: effect of round 1, and order
 
@@ -102,18 +96,17 @@ To deal with:
 - Building needs its own timing, or small mazes (pipes) will rush.
 - Linking changes a cell's open sides during playback, and distance needs the
   second texture.
-- **Web layout risk (a suspicion):** without pre-linking, many more cells may be
-  left to the generator's final pass, which rescans the whole grid repeatedly.
-  It also has no linking sweep, so its build animation would be growth only.
+- The web layout has no linking sweep, so its build animation would be growth
+  only.
 
 Order:
 
-1. Test the web layout for speed and looks; it may change the generator.
+1. Test the web layout for speed and looks. **Done**: passed, and both layouts look good.
 2. Record generation events in the core, with a test that replaying them
    rebuilds the same maze.
 3. Playback phases and the build choice.
 4. Closed cells and distance shading, tile type by tile type.
-5. Add the web layout to the mix, if it passed.
+5. Add the web layout to the mix. **Done**, ahead of steps 2 to 4.
 
 Decided:
 
@@ -122,6 +115,30 @@ Decided:
   itself is still to choose.
 - Pipes and neon start black, so the network grows out of nothing.
 - Building takes 4 to 20 seconds, by size.
+
+## Web layout: test results (30 November 2026)
+
+Both layouts are now in the mix, picked per maze; `--layout` forces one. Apple M5, release build, averages of 5 seeds (`--bench`).
+
+| Maze | Generate ms (current / web) | Route, share of cells | Solve steps |
+|---|---|---|---|
+| 216x140 | 1.7 / 2.3 | 17% / 17% | 43,000 / 40,000 |
+| 504x327 | 9 / 12 | 20% / 13% | 203,000 / 235,000 |
+| 1000x1000 | 51 / 73 | 15% / 11% | 1.0M / 1.7M |
+| 2000x2000 | 223 / 284 | 17% / 10% | 4.7M / 5.6M |
+| 3840x2160 | 434 / 577 | 11% / 9% | 7.8M / 11.2M |
+
+- Perfect on 20,000 small mazes and one of 2000x1000 (`cargo test`).
+- The suspected slow case does not happen: the final pass is left almost nothing
+  in either layout (0.001% of cells at most). Without pre-linking the growth is
+  an ordinary depth-first generator.
+- Web is about a quarter to two fifths slower to generate. That is a few
+  milliseconds at the sizes the screensaver uses, off the render thread.
+- Dead ends: 10.0% of cells, against 14.3%.
+- The route is not longer, as first expected; on larger mazes it is a smaller
+  share of the cells. Larger mazes take more solve steps, so where the animation
+  is capped at 90 seconds the solver moves faster.
+- Five seeds is few for route length and solve steps, which vary a lot by maze.
 
 ## Zoomed and scrolling view (round 3)
 

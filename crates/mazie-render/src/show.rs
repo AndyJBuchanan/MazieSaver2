@@ -17,7 +17,8 @@ struct Round {
 fn make_round(recipe: Recipe, screen: Screen, limit: usize) -> Round {
     let (width, height) = recipe.maze_size(screen);
     // The maze must fit in one texture.
-    let maze = Maze::generate(width.clamp(5, limit), height.clamp(5, limit), recipe.seed);
+    let (width, height) = (width.clamp(5, limit), height.clamp(5, limit));
+    let maze = Maze::generate_with(width, height, recipe.seed, recipe.layout);
     let events = maze.solve_depth_first();
     Round { recipe, maze, events }
 }

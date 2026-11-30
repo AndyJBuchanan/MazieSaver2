@@ -11,7 +11,7 @@ unsure.
 
 Works on macOS, as a window and as a screensaver. Each maze gets a random recipe:
 cell size (3 to 14 points; pipes 12 to 28), tile type (walls, lines, pipes, neon or caves),
-colours, and a depth-first solve that is animated or shown already solved.
+colours, one of two maze layouts, and a depth-first solve that is animated or shown already solved.
 Animated solves take 6 to 90 seconds depending on size. See
 [the plan](docs/plan.md) and [the backlog](docs/backlog.md).
 
@@ -45,6 +45,7 @@ Anything not chosen is random:
 | `--palette` | A name from `palette.rs`, or `generated` |
 | `--cell` | Cell size in screen pixels |
 | `--solve` | `animated`, `shown` |
+| `--layout` | `current`, `web` |
 | `--seed` | Number of the first maze |
 
 The window prints each maze's recipe; give the same values to see it again.

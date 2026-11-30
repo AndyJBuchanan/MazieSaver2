@@ -1,7 +1,7 @@
 //! What each maze looks like and how it plays. No graphics or OS calls.
 
 use crate::palette::{self, PALETTES, Palette};
-use mazie_core::Rng;
+use mazie_core::{Layout, Rng};
 
 /// Every maze has at least this many cells each way, screen permitting.
 const MIN_CELLS: f32 = 16.0;
@@ -69,6 +69,7 @@ pub struct Choices {
     /// Index into `PALETTES`; past the end means generated.
     pub palette: Option<usize>,
     pub animate_solve: Option<bool>,
+    pub layout: Option<Layout>,
 }
 
 /// Everything about one maze. The seed also gives the maze itself.
@@ -82,6 +83,7 @@ pub struct Recipe {
     /// Wall thickness as a fraction of a cell (walls style).
     pub wall: f32,
     pub animate_solve: bool,
+    pub layout: Layout,
     /// One bit per hand-picked palette shown since the last full round.
     used_palettes: u32,
 }
@@ -152,6 +154,9 @@ impl Recipe {
             palette,
             wall: 0.15 + 0.15 * stream(5).unit(),
             animate_solve: choices.animate_solve.unwrap_or_else(|| stream(6).unit() < 0.85),
+            layout: choices
+                .layout
+                .unwrap_or_else(|| Layout::ALL[stream(7).below(Layout::ALL.len())]),
             used_palettes,
         }
     }
@@ -163,12 +168,13 @@ impl Recipe {
 
     pub fn describe(&self) -> String {
         format!(
-            "seed {} style {} cell {} palette {} solve {}",
+            "seed {} style {} cell {} palette {} solve {} layout {}",
             self.seed,
             self.style.name(),
             self.cell,
             self.palette.name,
-            if self.animate_solve { "animated" } else { "shown" }
+            if self.animate_solve { "animated" } else { "shown" },
+            self.layout.name()
         )
     }
 }
@@ -189,6 +195,7 @@ mod tests {
         let mut previous: Option<Recipe> = None;
         let mut seen = [false; 5];
         let mut shown = 0;
+        let mut web = 0;
         for seed in 0..5000 {
             let r = Recipe::pick(seed, SCREEN, Choices::default(), previous.as_ref());
             let range = if r.style == Style::Pipes { 24..=56 } else { 6..=28 };
@@ -202,10 +209,12 @@ mod tests {
             }
             seen[r.style as usize] = true;
             shown += !r.animate_solve as u32;
+            web += (r.layout == Layout::Web) as u32;
             previous = Some(r);
         }
         assert_eq!(seen, [true; 5]);
         assert!((500..1000).contains(&shown), "{shown}");
+        assert!((2200..2800).contains(&web), "{web}");
     }
 
     #[test]
@@ -244,9 +253,11 @@ mod tests {
             cell: Some(40),
             palette: Some(2),
             animate_solve: Some(false),
+            layout: Some(Layout::Web),
         };
         let r = Recipe::pick(1, SCREEN, choices, None);
         assert_eq!((r.style, r.cell, r.palette, r.animate_solve), (Style::Pipes, 40, PALETTES[2], false));
+        assert_eq!(r.layout, Layout::Web);
         let free = Choices::default();
         assert_eq!(
             Recipe::pick(9, SCREEN, free, None).describe(),
@@ -265,9 +276,10 @@ mod tests {
                 cell: Some(r.cell),
                 palette: Some(palette.unwrap_or(PALETTES.len())),
                 animate_solve: Some(r.animate_solve),
+                layout: Some(r.layout),
             };
             let again = Recipe::pick(seed, SCREEN, choices, None);
-            assert_eq!((again.palette, again.wall), (r.palette, r.wall));
+            assert_eq!((again.palette, again.wall, again.layout), (r.palette, r.wall, r.layout));
             previous = Some(r);
         }
     }

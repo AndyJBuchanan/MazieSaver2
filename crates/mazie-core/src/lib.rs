@@ -3,6 +3,9 @@
 //! The generator is a port of the Swift MazieSaver (with the hang fix): short
 //! random links form many small trees, which are then joined by a search from
 //! the entrance that keeps extending from the furthest points.
+//!
+//! The web version's layout leaves out the short links, so the whole maze grows
+//! from the entrance.
 
 mod rng;
 pub use rng::Rng;
@@ -23,6 +26,27 @@ fn opposite(dir: u8) -> u8 {
     }
 }
 
+/// How the generator shapes a maze.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Layout {
+    /// Short random links, then joined; directions deliberately biased.
+    #[default]
+    Current,
+    /// As the web version: no random links, directions shuffled evenly.
+    Web,
+}
+
+impl Layout {
+    pub const ALL: [Layout; 2] = [Layout::Current, Layout::Web];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Layout::Current => "current",
+            Layout::Web => "web",
+        }
+    }
+}
+
 pub struct Maze {
     pub width: usize,
     pub height: usize,
@@ -30,6 +54,8 @@ pub struct Maze {
     pub cells: Vec<u8>,
     pub entrance: usize,
     pub exit: usize,
+    /// Cells the main growth missed, left to the final rescanning pass.
+    pub stragglers: usize,
 }
 
 /// What a solver did, in order. Renderers and cameras replay these.
@@ -69,14 +95,19 @@ impl Maze {
     }
 
     pub fn generate(width: usize, height: usize, seed: u64) -> Maze {
+        Maze::generate_with(width, height, seed, Layout::Current)
+    }
+
+    pub fn generate_with(width: usize, height: usize, seed: u64, layout: Layout) -> Maze {
         let width = width.max(5);
         let height = height.max(5);
         assert!(width.saturating_mul(height) < u32::MAX as usize, "maze too large");
         let mut rng = Rng::new(seed);
-        let mut maze = Maze { width, height, cells: vec![0; width * height], entrance: 0, exit: 0 };
+        let mut maze = Maze { width, height, cells: vec![0; width * height], entrance: 0, exit: 0, stragglers: 0 };
 
         // Three quarters of the still isolated cells link to a random neighbour.
-        for cell in 0..maze.cells.len() {
+        let links = if layout == Layout::Current { maze.cells.len() } else { 0 };
+        for cell in 0..links {
             if maze.cells[cell] != 0 || rng.unit() > 0.75 {
                 continue;
             }
@@ -96,7 +127,7 @@ impl Maze {
             maze.cells[maze.exit] |= RIGHT;
         }
 
-        Joiner::new(&mut maze).run(&mut rng);
+        Joiner::new(&mut maze, layout).run(&mut rng);
         maze
     }
 
@@ -129,6 +160,15 @@ impl Maze {
     }
 }
 
+/// The four directions in random order.
+fn shuffled(rng: &mut Rng) -> [u8; 4] {
+    let mut dirs = DIRS;
+    for i in (1..4).rev() {
+        dirs.swap(i, rng.below(i + 1));
+    }
+    dirs
+}
+
 enum Entry {
     /// A cell we may want to grow a new link from.
     Grow { cell: usize, score: u32 },
@@ -139,6 +179,7 @@ enum Entry {
 /// Joins the small trees into one, tracking each cell's distance from the entrance.
 struct Joiner<'a> {
     maze: &'a mut Maze,
+    layout: Layout,
     /// Distance from the entrance plus one; 0 means not reached yet.
     scores: Vec<u32>,
     frontier: std::collections::VecDeque<Entry>,
@@ -147,9 +188,9 @@ struct Joiner<'a> {
 }
 
 impl<'a> Joiner<'a> {
-    fn new(maze: &'a mut Maze) -> Self {
+    fn new(maze: &'a mut Maze, layout: Layout) -> Self {
         let scores = vec![0; maze.cells.len()];
-        Joiner { maze, scores, frontier: Default::default(), pending: Vec::new() }
+        Joiner { maze, layout, scores, frontier: Default::default(), pending: Vec::new() }
     }
 
     fn has_unreached_neighbour(&self, cell: usize) -> bool {
@@ -192,10 +233,13 @@ impl<'a> Joiner<'a> {
         }
     }
 
-    /// Pick a direction towards an unreached neighbour. Deliberately biased,
-    /// as in the original; the bias is part of the maze's texture.
+    /// Pick a direction towards an unreached neighbour. The current layout is
+    /// deliberately biased, as in the Swift version; the bias is part of its
+    /// texture. The web layout shuffles evenly.
     fn pick_unreached(&self, cell: usize, rng: &mut Rng) -> Option<u8> {
-        let order = if rng.unit() > 0.31 {
+        let order = if self.layout == Layout::Web {
+            shuffled(rng)
+        } else if rng.unit() > 0.31 {
             match rng.below(4) {
                 0 => [LEFT, RIGHT, TOP, BOTTOM],
                 1 => [BOTTOM, LEFT, RIGHT, TOP],
@@ -225,18 +269,15 @@ impl<'a> Joiner<'a> {
 
     /// The frontier only tracks the furthest cells, so join whatever is left.
     fn join_stragglers(&mut self, rng: &mut Rng) {
-        let mut joined = true;
+        self.maze.stragglers = self.scores.iter().filter(|&&s| s == 0).count();
+        let mut joined = self.maze.stragglers > 0;
         while joined {
             joined = false;
             for cell in 0..self.scores.len() {
                 if self.scores[cell] != 0 {
                     continue;
                 }
-                let mut dirs = DIRS;
-                for i in (1..4).rev() {
-                    dirs.swap(i, rng.below(i + 1));
-                }
-                let reached = dirs.into_iter().find_map(|d| {
+                let reached = shuffled(rng).into_iter().find_map(|d| {
                     let n = self.maze.neighbour(cell, d)?;
                     (self.scores[n] != 0).then(|| (d, self.scores[n]))
                 });
@@ -285,6 +326,31 @@ mod tests {
     #[test]
     fn big_maze_is_perfect_without_deep_recursion() {
         assert_perfect(&Maze::generate(2000, 1000, 7));
+    }
+
+    #[test]
+    fn web_mazes_are_perfect() {
+        for seed in 0..20_000 {
+            let (w, h) = (5 + seed as usize % 40, 5 + seed as usize % 29);
+            assert_perfect(&Maze::generate_with(w, h, seed, Layout::Web));
+        }
+        assert_perfect(&Maze::generate_with(2000, 1000, 7, Layout::Web));
+    }
+
+    /// Fingerprints taken before layouts were added: replays must not change.
+    #[test]
+    fn current_layout_is_unchanged() {
+        for (w, h, seed, hash, entrance, exit) in [
+            (5, 5, 0, 0xe04e_c6c9_8313_3995_u64, 5, 4),
+            (64, 48, 3, 0xb801_6c03_76bd_3bbe, 50, 3022),
+            (321, 200, 99, 0x6f0c_6807_e53f_adf5, 209, 64183),
+        ] {
+            let m = Maze::generate(w, h, seed);
+            let got = m.cells.iter().fold(0xcbf2_9ce4_8422_2325_u64, |a, &c| {
+                (a ^ c as u64).wrapping_mul(0x100_0000_01b3)
+            });
+            assert_eq!((got, m.entrance, m.exit), (hash, entrance, exit), "{w}x{h} seed {seed}");
+        }
     }
 
     #[test]
