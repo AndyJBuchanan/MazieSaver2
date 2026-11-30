@@ -1,15 +1,18 @@
 //! wgpu drawing and playback. Knows nothing about windows or screensavers.
 
 mod palette;
+mod playback;
 mod recipe;
 mod show;
 mod view;
 
 pub use mazie_core::Layout;
 pub use palette::{PALETTES, Palette};
+pub use playback::Phase;
 pub use recipe::{Choices, Recipe, Screen, Style, solve_seconds};
 pub use show::Show;
-pub use view::{Camera, MazeView};
+pub use view::Camera;
+use view::MazeView;
 pub use wgpu;
 
 /// A device that works within the limits of modest hardware (the Pi included),

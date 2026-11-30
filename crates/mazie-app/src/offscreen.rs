@@ -1,6 +1,6 @@
 //! Drawing without a window: timing, and pictures for checking the output.
 
-use mazie_render::{Choices, Screen, Show, Style, request_device, wgpu};
+use mazie_render::{Choices, Phase, Screen, Show, Style, request_device, wgpu};
 use std::time::Instant;
 
 const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
@@ -35,40 +35,53 @@ pub fn bench() -> Result<(), String> {
     let styles = Style::ALL.map(|s| (s, 12));
     // Then the largest mazes: tiny cells, down to less than a pixel each.
     for (style, cell) in styles.into_iter().chain([(Style::Walls, 6), (Style::Walls, 2), (Style::Walls, 1)]) {
-        let choices = Choices {
-            style: Some(style),
-            cell: Some(cell),
-            palette: Some(0),
-            animate_solve: Some(true),
-            layout: None,
-        };
-        let mut show = Show::new(&device, FORMAT, screen, choices, 1);
-        let frames = 300;
-        let started = Instant::now();
-        for _ in 0..frames {
-            show.advance(&device, 1.0 / 60.0);
-            let mut encoder = device.create_command_encoder(&Default::default());
-            show.draw(&queue, &mut encoder, &view, (sw, sh));
-            queue.submit([encoder.finish()]);
-            device.poll(wgpu::PollType::wait_indefinitely()).map_err(|e| e.to_string())?;
+        let mut times = [0.0; 2];
+        let mut size = (0, 0);
+        // While solving, then while growing a maze from the middle of its build.
+        for (time, building) in times.iter_mut().zip([false, true]) {
+            let choices = Choices {
+                style: Some(style),
+                cell: Some(cell),
+                palette: Some(0),
+                animate_build: Some(building),
+                animate_solve: Some(true),
+                layout: None,
+            };
+            let mut show = Show::new(&device, FORMAT, screen, choices, 1);
+            if building {
+                show.skip_to(Phase::Build, 0.5);
+            }
+            let frames = 300;
+            let started = Instant::now();
+            for _ in 0..frames {
+                show.advance(&device, 1.0 / 60.0);
+                let mut encoder = device.create_command_encoder(&Default::default());
+                show.draw(&queue, &mut encoder, &view, (sw, sh));
+                queue.submit([encoder.finish()]);
+                device.poll(wgpu::PollType::wait_indefinitely()).map_err(|e| e.to_string())?;
+            }
+            *time = started.elapsed().as_secs_f64() * 1e3 / frames as f64;
+            size = show.size();
         }
-        let (w, h) = show.size();
         println!(
-            "{} {w}x{h} at {sw}x{sh}: {:.2} ms per frame while solving",
+            "{} {}x{} at {sw}x{sh}: {:.2} ms per frame while solving, {:.2} while building",
             style.name(),
-            started.elapsed().as_secs_f64() * 1e3 / frames as f64
+            size.0,
+            size.1,
+            times[0],
+            times[1]
         );
     }
     Ok(())
 }
 
-/// Save a picture taken part way through a solve.
-pub fn shot(path: &str, screen: Screen, choices: Choices, seed: u64, at: f64) -> Result<(), String> {
+/// Save a picture taken part way through a phase of a round.
+pub fn shot(path: &str, screen: Screen, choices: Choices, seed: u64, at: (Phase, f64)) -> Result<(), String> {
     let (_, device, queue) = gpu()?;
     let (sw, sh) = (screen.width, screen.height);
     let texture = target(&device, sw, sh);
     let mut show = Show::new(&device, FORMAT, screen, choices, seed);
-    show.skip_to(at);
+    show.skip_to(at.0, at.1);
     println!("{}, maze {:?}", show.recipe().describe(), show.size());
     // Rows copied out of a texture are padded to a multiple of 256 bytes.
     let stride = (sw * 4).next_multiple_of(256);

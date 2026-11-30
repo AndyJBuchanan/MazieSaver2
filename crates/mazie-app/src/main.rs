@@ -2,16 +2,19 @@
 //!
 //! mazie-app [choices] [--fullscreen] [--novsync] [--seconds N]
 //! mazie-app --bench
-//! mazie-app --shot FILE.png [choices] [--size WxH] [--scale S] [--at FRACTION]
+//! mazie-app --shot FILE.png [choices] [--size WxH] [--scale S] [--phase NAME]
+//!           [--at FRACTION]
 //!
 //! Choices, otherwise random: --style walls|lines|pipes|neon|caves,
-//! --palette NAME|generated, --cell PIXELS, --solve animated|shown,
-//! --layout current|web.
+//! --palette NAME|generated, --cell PIXELS, --build animated|instant,
+//! --solve animated|shown, --layout current|web.
 //! --seed N picks the first maze.
+//! --phase start|build|pause|clear|solve|trace|hold is where --at applies
+//! (solve unless given).
 
 use mazie_core::{Builder, Event, Maze};
 use mazie_render::{
-    Choices, Layout, PALETTES, Screen, Show, Style, request_device, surface_config, wgpu,
+    Choices, Layout, PALETTES, Phase, Screen, Show, Style, request_device, surface_config, wgpu,
 };
 use std::sync::Arc;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
@@ -199,6 +202,13 @@ fn choices<'a>(value: &impl Fn(&str) -> Option<&'a String>) -> Result<Choices, S
             None => Err(format!("unknown palette {v}")),
         })
         .transpose()?;
+    let animate_build = value("--build")
+        .map(|v| match v.as_str() {
+            "animated" => Ok(true),
+            "instant" => Ok(false),
+            _ => Err(format!("--build is animated or instant, not {v}")),
+        })
+        .transpose()?;
     let animate_solve = value("--solve")
         .map(|v| match v.as_str() {
             "animated" => Ok(true),
@@ -212,7 +222,7 @@ fn choices<'a>(value: &impl Fn(&str) -> Option<&'a String>) -> Result<Choices, S
         })
         .transpose()?;
     let cell = value("--cell").and_then(|v| v.parse().ok()).map(|c: u32| c.max(1));
-    Ok(Choices { style, cell, palette, animate_solve, layout })
+    Ok(Choices { style, cell, palette, animate_build, animate_solve, layout })
 }
 
 /// Time and describe each layout, averaged over a few seeds.
@@ -238,14 +248,15 @@ fn generator_bench() {
                 stragglers += maze.stragglers;
                 // The entrance and exit openings count as sides, as drawn.
                 dead_ends += maze.cells.iter().filter(|c| c.count_ones() == 1).count();
-                route += solution.iter().filter(|e| matches!(e, Event::Path(_))).count();
-                events += solution.len();
+                let path = solution.iter().filter(|e| matches!(e, Event::Path(_))).count();
+                route += path;
+                events += solution.len() - path;
             }
             let n = SEEDS as f64;
             let cells = n * (w * h) as f64;
             println!(
                 "{w}x{h} {:<7}: generate {:.1} ms, solve {:.1} ms, stragglers {:.3}%, \
-                 dead ends {:.1}%, route {:.1}%, steps {:.0}, animation {:.0} s",
+                 dead ends {:.1}%, route {:.1}%, steps {:.0}, solve shown over {:.0} s",
                 layout.name(),
                 generate / n,
                 solve / n,
@@ -290,7 +301,20 @@ fn main() -> Result<(), String> {
         let scale = value("--scale").and_then(|v| v.parse().ok()).unwrap_or(2.0);
         let at = value("--at").and_then(|v| v.parse().ok()).unwrap_or(0.55);
         let screen = Screen { width, height, scale };
-        return offscreen::shot(path, screen, options.choices, options.seed.unwrap_or(11), at);
+        let phase = value("--phase")
+            .map(|v| Phase::ALL.into_iter().find(|p| p.name() == v).ok_or(format!("unknown phase {v}")))
+            .transpose()?
+            .unwrap_or(Phase::Solve);
+        // Make sure the maze has the phase asked for.
+        let mut choices = options.choices;
+        if phase < Phase::Solve {
+            choices.animate_build.get_or_insert(true);
+        }
+        if phase == Phase::Trace {
+            choices.animate_solve.get_or_insert(true);
+        }
+        let seed = options.seed.unwrap_or(11);
+        return offscreen::shot(path, screen, choices, seed, (phase, at));
     }
 
     let event_loop = EventLoop::new().map_err(|e| e.to_string())?;

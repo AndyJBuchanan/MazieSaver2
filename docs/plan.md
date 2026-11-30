@@ -10,11 +10,11 @@ combination for every maze.
 
 | Choice | Options | Arrives |
 |---|---|---|
-| Cell size | Random, 3 to 14 points; pipes 12 to 28 | Round 1 |
+| Cell size | Random, 3 to 14 points; pipes 12 to 28; middle sizes favoured | Round 1 |
 | Colours | 11 hand-picked palettes, all shown before any repeats; sometimes one generated | Round 1 |
 | Tile type | A walls, B thin lines, C gradient pipes, D neon, E rounded caves | Round 1 |
 | Solve | Animated, or shown already solved | Round 1 |
-| Generation | Animated, or instant | Round 2 |
+| Generation | Animated, or instant; even odds | Round 2 |
 | View | Whole maze, or zoomed and scrolling | Round 3 |
 | Layout | Current, or as the web version; even odds | Round 2 |
 | Dimension | 2D or 3D | Round 4 |
@@ -105,15 +105,15 @@ Order:
 1. Test the web layout for speed and looks. **Done**: passed, and both layouts look good.
 2. Step through generation in the core, with tests that it ends with the same
    maze as instant generation. **Done**; see below.
-3. Playback phases and the build choice.
+3. Playback phases and the build choice. **Done**; see below.
 4. Closed cells and distance shading, tile type by tile type.
 5. Add the web layout to the mix. **Done**, ahead of steps 2 to 4.
 
 Decided:
 
 - Revisit the colour sets first, since building adds a colour to each. At the
-  same time, use every palette before repeating one. **Done**; the build colour
-  itself is still to choose.
+  same time, use every palette before repeating one. **Done**; the build colours
+  themselves are still to choose, with distance shading (step 4).
 - Pipes and neon start black, so the network grows out of nothing.
 - Building takes 4 to 20 seconds, by size.
 
@@ -162,6 +162,29 @@ Apple M5, release build, `--bench`:
   version before.
 - Making a `Builder` runs the sweep once ahead, to know the openings from the
   start. Playback (step 3) should allow for that on the render thread.
+
+## Playback phases: as built (30 November 2026)
+
+| Phase | Length | Left out when |
+|---|---|---|
+| Start: closed grid and openings | 1.5 s | built instantly |
+| Build | 4 to 20 s, at 4000 cells a second | built instantly |
+| Pause | 1.5 s | built instantly |
+| Clear: marks swept away row by row | 1.5 s | built instantly |
+| Solve | 6 to 90 s | solve only shown |
+| Trace: answer drawn back from the exit | 3 to 10 s, at 500 cells a second | solve only shown |
+| Hold | 4 s, or 8 s if only shown | never |
+
+- `playback.rs` in `mazie-render` runs the phases and keeps the cell data; it has
+  no GPU calls and is tested on its own.
+- The `Builder` is made on the background thread with the finished maze and its
+  solution, so its look-ahead sweep does not pause drawing. A built maze is
+  generated twice for this. The first maze at startup is made directly.
+- Bit 6 of a cell marks it as reached. Until step 4, reached cells are one flat
+  colour: the palette's dead-end colour on a floor, and its explored colour on
+  pipes and neon. The existing palette tests keep both apart from their
+  surroundings.
+- `solve_depth_first` now lists the route from the exit back.
 
 ## Zoomed and scrolling view (round 3)
 

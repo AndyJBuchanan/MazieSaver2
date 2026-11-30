@@ -67,7 +67,7 @@ pub enum Event {
     Visit(u32),
     /// Dead end: the solver is backing out of this cell.
     Abandon(u32),
-    /// This cell is on the route from entrance to exit.
+    /// This cell is on the route; these come last, from the exit back.
     Path(u32),
 }
 
@@ -182,7 +182,7 @@ impl Maze {
                 }
             }
         }
-        events.extend(route.iter().map(|&c| Event::Path(c as u32)));
+        events.extend(route.iter().rev().map(|&c| Event::Path(c as u32)));
         events
     }
 }
@@ -408,7 +408,7 @@ mod tests {
     }
 
     #[test]
-    fn solution_runs_from_entrance_to_exit_through_open_walls() {
+    fn solution_runs_from_exit_back_to_entrance_through_open_walls() {
         for seed in 0..200 {
             let m = Maze::generate(60, 40, seed);
             let path: Vec<usize> = m
@@ -419,8 +419,8 @@ mod tests {
                     _ => None,
                 })
                 .collect();
-            assert_eq!(path.first(), Some(&m.entrance));
-            assert_eq!(path.last(), Some(&m.exit));
+            assert_eq!(path.first(), Some(&m.exit));
+            assert_eq!(path.last(), Some(&m.entrance));
             assert!(path.windows(2).all(|w| m.open_neighbours(w[0]).any(|n| n == w[1])));
         }
     }

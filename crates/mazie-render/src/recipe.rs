@@ -10,6 +10,15 @@ const STEPS_PER_SECOND: f64 = 2000.0;
 const SHORTEST_SOLVE: f64 = 6.0;
 const LONGEST_SOLVE: f64 = 90.0;
 
+const BUILD_CELLS_PER_SECOND: f64 = 4000.0;
+const SHORTEST_BUILD: f64 = 4.0;
+const LONGEST_BUILD: f64 = 20.0;
+
+/// The answer is traced more slowly than it was found.
+const TRACE_CELLS_PER_SECOND: f64 = 500.0;
+const SHORTEST_TRACE: f64 = 3.0;
+const LONGEST_TRACE: f64 = 10.0;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Style {
     Walls,
@@ -68,6 +77,7 @@ pub struct Choices {
     pub cell: Option<u32>,
     /// Index into `PALETTES`; past the end means generated.
     pub palette: Option<usize>,
+    pub animate_build: Option<bool>,
     pub animate_solve: Option<bool>,
     pub layout: Option<Layout>,
 }
@@ -82,6 +92,8 @@ pub struct Recipe {
     pub palette: Palette,
     /// Wall thickness as a fraction of a cell (walls style).
     pub wall: f32,
+    /// Whether the maze is shown being built.
+    pub animate_build: bool,
     pub animate_solve: bool,
     pub layout: Layout,
     /// One bit per hand-picked palette shown since the last full round.
@@ -143,8 +155,12 @@ impl Recipe {
             let (smallest, largest) = style.points();
             let high = (largest * screen.scale).min(fits).max(1.0);
             let low = (smallest * screen.scale).max(style.min_pixels()).min(high);
-            // Even odds per doubling, so small and large turn up alike.
-            (low * (high / low).powf(stream(4).unit())).round() as u32
+            // Place in the range, counted in doublings. The average of two
+            // draws favours the middle: very big mazes confuse and very small
+            // ones look blocky, so both are kept but rarer.
+            let mut rng = stream(4);
+            let place = (rng.unit() + rng.unit()) / 2.0;
+            (low * (high / low).powf(place)).round() as u32
         });
 
         Recipe {
@@ -153,6 +169,7 @@ impl Recipe {
             cell: cell.max(1),
             palette,
             wall: 0.15 + 0.15 * stream(5).unit(),
+            animate_build: choices.animate_build.unwrap_or_else(|| stream(8).unit() < 0.5),
             animate_solve: choices.animate_solve.unwrap_or_else(|| stream(6).unit() < 0.85),
             layout: choices
                 .layout
@@ -168,11 +185,12 @@ impl Recipe {
 
     pub fn describe(&self) -> String {
         format!(
-            "seed {} style {} cell {} palette {} solve {} layout {}",
+            "seed {} style {} cell {} palette {} build {} solve {} layout {}",
             self.seed,
             self.style.name(),
             self.cell,
             self.palette.name,
+            if self.animate_build { "animated" } else { "instant" },
             if self.animate_solve { "animated" } else { "shown" },
             self.layout.name()
         )
@@ -182,6 +200,16 @@ impl Recipe {
 /// How long to spend animating a solve of this many steps.
 pub fn solve_seconds(steps: usize) -> f64 {
     (steps as f64 / STEPS_PER_SECOND).clamp(SHORTEST_SOLVE, LONGEST_SOLVE)
+}
+
+/// How long to spend showing a maze of this many cells being built.
+pub fn build_seconds(cells: usize) -> f64 {
+    (cells as f64 / BUILD_CELLS_PER_SECOND).clamp(SHORTEST_BUILD, LONGEST_BUILD)
+}
+
+/// How long to spend tracing an answer this many cells long.
+pub fn trace_seconds(cells: usize) -> f64 {
+    (cells as f64 / TRACE_CELLS_PER_SECOND).clamp(SHORTEST_TRACE, LONGEST_TRACE)
 }
 
 #[cfg(test)]
@@ -196,6 +224,7 @@ mod tests {
         let mut seen = [false; 5];
         let mut shown = 0;
         let mut web = 0;
+        let mut built = 0;
         for seed in 0..5000 {
             let r = Recipe::pick(seed, SCREEN, Choices::default(), previous.as_ref());
             let range = if r.style == Style::Pipes { 24..=56 } else { 6..=28 };
@@ -210,11 +239,13 @@ mod tests {
             seen[r.style as usize] = true;
             shown += !r.animate_solve as u32;
             web += (r.layout == Layout::Web) as u32;
+            built += r.animate_build as u32;
             previous = Some(r);
         }
         assert_eq!(seen, [true; 5]);
         assert!((500..1000).contains(&shown), "{shown}");
         assert!((2200..2800).contains(&web), "{web}");
+        assert!((2200..2800).contains(&built), "{built}");
     }
 
     #[test]
@@ -237,6 +268,23 @@ mod tests {
     }
 
     #[test]
+    fn middle_sizes_are_favoured() {
+        let choices = Choices { style: Some(Style::Walls), ..Default::default() };
+        // 6 to 28 pixels on this screen.
+        let cells: Vec<u32> =
+            (0..10_000).map(|seed| Recipe::pick(seed, SCREEN, choices, None).cell).collect();
+        let share = |range: std::ops::RangeInclusive<u32>| {
+            cells.iter().filter(|c| range.contains(c)).count() as f32 / cells.len() as f32
+        };
+        let (big, middle, small) = (share(6..=8), share(10..=18), share(21..=28));
+        assert!((0.05..0.13).contains(&big), "{big}");
+        assert!((0.57..0.73).contains(&middle), "{middle}");
+        assert!((0.05..0.13).contains(&small), "{small}");
+        assert!(cells.contains(&6) && cells.contains(&28));
+        println!("big {big}, middle {middle}, small {small}");
+    }
+
+    #[test]
     fn small_previews_still_get_enough_cells() {
         let screen = Screen { width: 300, height: 190, scale: 4.0 / 3.0 };
         for seed in 0..500 {
@@ -252,12 +300,13 @@ mod tests {
             style: Some(Style::Pipes),
             cell: Some(40),
             palette: Some(2),
+            animate_build: Some(true),
             animate_solve: Some(false),
             layout: Some(Layout::Web),
         };
         let r = Recipe::pick(1, SCREEN, choices, None);
         assert_eq!((r.style, r.cell, r.palette, r.animate_solve), (Style::Pipes, 40, PALETTES[2], false));
-        assert_eq!(r.layout, Layout::Web);
+        assert_eq!((r.layout, r.animate_build), (Layout::Web, true));
         let free = Choices::default();
         assert_eq!(
             Recipe::pick(9, SCREEN, free, None).describe(),
@@ -275,11 +324,13 @@ mod tests {
                 style: Some(r.style),
                 cell: Some(r.cell),
                 palette: Some(palette.unwrap_or(PALETTES.len())),
+                animate_build: Some(r.animate_build),
                 animate_solve: Some(r.animate_solve),
                 layout: Some(r.layout),
             };
             let again = Recipe::pick(seed, SCREEN, choices, None);
-            assert_eq!((again.palette, again.wall, again.layout), (r.palette, r.wall, r.layout));
+            assert_eq!(again.describe(), r.describe());
+            assert_eq!((again.palette, again.wall), (r.palette, r.wall));
             previous = Some(r);
         }
     }
@@ -289,5 +340,7 @@ mod tests {
         assert_eq!(solve_seconds(100), 6.0);
         assert_eq!(solve_seconds(40_000), 20.0);
         assert_eq!(solve_seconds(10_000_000), 90.0);
+        assert_eq!([100, 40_000, 10_000_000].map(build_seconds), [4.0, 10.0, 20.0]);
+        assert_eq!([100, 3_000, 1_000_000].map(trace_seconds), [3.0, 6.0, 10.0]);
     }
 }

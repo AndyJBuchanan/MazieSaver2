@@ -11,8 +11,9 @@ unsure.
 
 Works on macOS, as a window and as a screensaver. Each maze gets a random recipe:
 cell size (3 to 14 points; pipes 12 to 28), tile type (walls, lines, pipes, neon or caves),
-colours, one of two maze layouts, and a depth-first solve that is animated or shown already solved.
-Animated solves take 6 to 90 seconds depending on size. See
+colours and one of two maze layouts. Half are shown being built, taking 4 to 20
+seconds. The depth-first solve is animated, taking 6 to 90 seconds with the
+answer then traced back from the exit, or is shown already solved. See
 [the plan](docs/plan.md) and [the backlog](docs/backlog.md).
 
 ## Layout
@@ -44,13 +45,16 @@ Anything not chosen is random:
 | `--style` | `walls`, `lines`, `pipes`, `neon`, `caves` |
 | `--palette` | A name from `palette.rs`, or `generated` |
 | `--cell` | Cell size in screen pixels |
+| `--build` | `animated`, `instant` |
 | `--solve` | `animated`, `shown` |
 | `--layout` | `current`, `web` |
 | `--seed` | Number of the first maze |
 
 The window prints each maze's recipe; give the same values to see it again.
 Other options: `--novsync`, `--seconds N`, and for `--shot`: `--size WxH`,
-`--scale S` (pixels per point), `--at F` (how far through the solve, 0 to 1).
+`--scale S` (pixels per point), `--phase NAME` (`start`, `build`, `pause`,
+`clear`, `solve`, `trace` or `hold`; `solve` unless given) and `--at F` (how far
+through that phase, 0 to 1).
 
 If `cargo` is not found, use `~/.cargo/bin/cargo`.
 
@@ -97,11 +101,15 @@ it with `notarytool` and a keychain profile; that profile has not been tried her
 
 ## Trial results (Apple M5, Metal)
 
-- Off-screen at 3840x2160, all five tile types and mazes up to 3840x2160 cells:
+- Round 1, off-screen at 3840x2160, all five tile types and mazes up to 3840x2160 cells:
   1.2 to 1.9 ms per frame. The first version, walls only without smoothing, took
   0.7 to 0.8 ms.
 - Full screen 2940x1846 with a 980x615 maze: a steady 60 frames a second
   (first version; not remeasured).
+- With playback phases, off-screen at 3840x2160: 0.7 to 2.2 ms per frame while
+  solving or building, best and worst of three runs.
+- Full screen 2560x1600, pipes, 53x33 cells: a steady 60 frames a second through
+  a built round and on to the next.
 - 1000x1000 maze: generated in 47 ms, solved in 8 ms.
 - `.saver` confirmed working in Apple's screensaver host, including the version
   with random recipes.

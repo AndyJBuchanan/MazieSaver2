@@ -1,7 +1,6 @@
 //! The maze on the GPU: one texel per cell.
 
-use crate::{Recipe, Style};
-use mazie_core::{Event, Maze};
+use crate::{Recipe, Style, playback::Cells};
 
 const UNIFORM_FLOATS: usize = 36;
 
@@ -33,17 +32,11 @@ pub struct MazeView {
     bind_group: wgpu::BindGroup,
     width: usize,
     height: usize,
-    /// CPU copy of the texture.
-    texels: Vec<u8>,
-    /// Rows changed since the last upload.
-    dirty: Option<(usize, usize)>,
     recipe: Recipe,
-    /// Cell x, cell y, side entered (0 for none), progress.
-    head: [f32; 4],
 }
 
 impl MazeView {
-    pub fn new(device: &wgpu::Device, format: wgpu::TextureFormat, maze: &Maze, recipe: &Recipe) -> Self {
+    pub(crate) fn new(device: &wgpu::Device, format: wgpu::TextureFormat, cells: &Cells, recipe: &Recipe) -> Self {
         let shader = device.create_shader_module(wgpu::include_wgsl!("maze.wgsl"));
         let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("maze"),
@@ -72,35 +65,23 @@ impl MazeView {
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        let (texture, bind_group) = Self::cell_texture(device, &pipeline, &uniform, maze);
-
-        let mut view = MazeView {
-            pipeline,
-            uniform,
-            texture,
-            bind_group,
-            width: maze.width,
-            height: maze.height,
-            texels: Vec::new(),
-            dirty: None,
-            recipe: *recipe,
-            head: [0.0; 4],
-        };
-        view.reset(maze, recipe);
-        view
+        let (width, height) = (cells.width, cells.height);
+        let (texture, bind_group) = Self::cell_texture(device, &pipeline, &uniform, width, height);
+        MazeView { pipeline, uniform, texture, bind_group, width, height, recipe: *recipe }
     }
 
     fn cell_texture(
         device: &wgpu::Device,
         pipeline: &wgpu::RenderPipeline,
         uniform: &wgpu::Buffer,
-        maze: &Maze,
+        width: usize,
+        height: usize,
     ) -> (wgpu::Texture, wgpu::BindGroup) {
         let texture = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("cells"),
             size: wgpu::Extent3d {
-                width: maze.width as u32,
-                height: maze.height as u32,
+                width: width as u32,
+                height: height as u32,
                 depth_or_array_layers: 1,
             },
             mip_level_count: 1,
@@ -126,69 +107,27 @@ impl MazeView {
         (texture, bind_group)
     }
 
-    /// Show a different maze.
-    pub fn set_maze(&mut self, device: &wgpu::Device, maze: &Maze, recipe: &Recipe) {
-        if (maze.width, maze.height) != (self.width, self.height) {
+    /// Show a different maze. Its cells arrive with the next draw.
+    pub(crate) fn set_maze(&mut self, device: &wgpu::Device, cells: &Cells, recipe: &Recipe) {
+        if (cells.width, cells.height) != (self.width, self.height) {
+            (self.width, self.height) = (cells.width, cells.height);
             (self.texture, self.bind_group) =
-                Self::cell_texture(device, &self.pipeline, &self.uniform, maze);
-            (self.width, self.height) = (maze.width, maze.height);
+                Self::cell_texture(device, &self.pipeline, &self.uniform, self.width, self.height);
         }
-        self.reset(maze, recipe);
-    }
-
-    fn reset(&mut self, maze: &Maze, recipe: &Recipe) {
         self.recipe = *recipe;
-        self.head = [0.0; 4];
-        self.texels.clone_from(&maze.cells);
-        self.dirty = Some((0, self.height - 1));
-    }
-
-    pub fn apply(&mut self, event: Event) {
-        let (cell, state) = match event {
-            Event::Visit(c) => (c as usize, 1u8),
-            Event::Abandon(c) => (c as usize, 2),
-            Event::Path(c) => (c as usize, 3),
-        };
-        self.texels[cell] = (self.texels[cell] & 0x0F) | (state << 4);
-        let row = cell / self.width;
-        self.dirty = Some(match self.dirty {
-            Some((lo, hi)) => (lo.min(row), hi.max(row)),
-            None => (row, row),
-        });
-    }
-
-    /// The cell the solver is part way into, and how far (0 to 1).
-    pub fn set_head(&mut self, head: Option<(usize, f32)>) {
-        self.head = [0.0; 4];
-        let Some((cell, progress)) = head else { return };
-        let (x, y) = (cell % self.width, cell / self.width);
-        // Entered from the open side already reached; the entrance, from outside.
-        let sides = [
-            (1u8, (x > 0).then(|| cell - 1)),
-            (2, (x + 1 < self.width).then(|| cell + 1)),
-            (4, (y > 0).then(|| cell - self.width)),
-            (8, (y + 1 < self.height).then(|| cell + self.width)),
-        ];
-        let open = |bit: u8| self.texels[cell] & bit != 0;
-        let from = sides
-            .iter()
-            .position(|&(bit, n)| open(bit) && n.is_some_and(|n| self.texels[n] >> 4 != 0))
-            .or_else(|| sides.iter().position(|&(bit, n)| open(bit) && n.is_none()));
-        if let Some(side) = from {
-            self.head = [x as f32, y as f32, side as f32 + 1.0, progress];
-        }
     }
 
     /// Send changed rows and draw into `target`.
-    pub fn draw(
+    pub(crate) fn draw(
         &mut self,
         queue: &wgpu::Queue,
         encoder: &mut wgpu::CommandEncoder,
         target: &wgpu::TextureView,
         screen: (u32, u32),
         camera: Camera,
+        cells: &mut Cells,
     ) {
-        if let Some((lo, hi)) = self.dirty.take() {
+        if let Some((lo, hi)) = cells.take_dirty() {
             queue.write_texture(
                 wgpu::TexelCopyTextureInfo {
                     texture: &self.texture,
@@ -196,7 +135,7 @@ impl MazeView {
                     origin: wgpu::Origin3d { x: 0, y: lo as u32, z: 0 },
                     aspect: wgpu::TextureAspect::All,
                 },
-                &self.texels[lo * self.width..(hi + 1) * self.width],
+                &cells.texels[lo * self.width..(hi + 1) * self.width],
                 wgpu::TexelCopyBufferLayout {
                     offset: 0,
                     bytes_per_row: Some(self.width as u32),
@@ -210,7 +149,7 @@ impl MazeView {
             );
         }
 
-        let data = self.uniforms(screen, camera);
+        let data = self.uniforms(screen, camera, cells.head);
         let bytes: Vec<u8> = data.iter().flat_map(|v| v.to_ne_bytes()).collect();
         queue.write_buffer(&self.uniform, 0, &bytes);
 
@@ -233,7 +172,7 @@ impl MazeView {
     }
 
     /// Laid out as `View` in the shader.
-    fn uniforms(&self, screen: (u32, u32), camera: Camera) -> [f32; UNIFORM_FLOATS] {
+    fn uniforms(&self, screen: (u32, u32), camera: Camera, head: [f32; 4]) -> [f32; UNIFORM_FLOATS] {
         let cell_px = camera.cell_px;
         let mut origin = [
             screen.0 as f32 * 0.5 - camera.centre[0] * cell_px,
@@ -257,7 +196,7 @@ impl MazeView {
         data[2] = cell_px;
         data[3] = (inset_px / cell_px).min(0.4);
         data[4] = self.recipe.style as u32 as f32;
-        data[8..12].copy_from_slice(&self.head);
+        data[8..12].copy_from_slice(&head);
         let p = self.recipe.palette;
         let colours = [p.wall, p.floor, p.visited, p.dead, p.path, p.tube_idle()];
         for (i, colour) in colours.iter().enumerate() {
