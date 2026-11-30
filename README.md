@@ -114,7 +114,7 @@ it with `notarytool` and a keychain profile; that profile has not been tried her
   a built round and on to the next.
 - 1000x1000 maze: generated in 47 ms, solved in 8 ms.
 - `.saver` confirmed working in Apple's screensaver host, including the version
-  with random recipes.
+  with random recipes and, after round 2, shaded builds.
 
 ## Not yet verified or handled
 

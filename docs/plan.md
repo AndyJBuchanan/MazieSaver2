@@ -1,6 +1,6 @@
 # Plan
 
-Agreed direction as of 30 November 2026. Round 1 is built, installed
+Agreed direction as of 30 November 2026. Rounds 1 and 2 are built, installed
 and confirmed running as a screensaver.
 
 **The aim: a screensaver with lots of variety.** A sequencer picks a new
