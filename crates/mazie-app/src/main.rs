@@ -9,7 +9,7 @@
 //! --palette NAME|generated, --cell PIXELS, --build animated|instant,
 //! --solve every|route|shown, --view whole|follow, --layout current|web.
 //! --seed N picks the first maze.
-//! --phase start|build|pause|clear|approach|solve|trace|return|hold is where --at
+//! --phase start|build|pause|clear|approach|solve|return|trace|hold is where --at
 //! applies (solve unless given).
 
 use mazie_core::{Builder, Event, Maze};
@@ -217,8 +217,8 @@ fn choices<'a>(value: &impl Fn(&str) -> Option<&'a String>) -> Result<Choices, S
     let view = value("--view")
         .map(|v| View::ALL.into_iter().find(|s| s.name() == v).ok_or(format!("unknown view {v}")))
         .transpose()?;
-    if view == Some(View::Follow) && solve.is_some_and(|s| s != Solve::Route) {
-        return Err("--view follow only has --solve route so far".into());
+    if view == Some(View::Follow) && solve == Some(Solve::Shown) {
+        return Err("--view follow needs --solve every or route".into());
     }
     let layout = value("--layout")
         .map(|v| {

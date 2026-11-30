@@ -15,8 +15,8 @@ colours and one of two maze layouts. Half are shown being built, taking 4 to 20
 seconds and shaded by distance from the entrance. The depth-first solve shows
 every step (6 to 90 seconds, the answer then traced back from the exit), or a head
 running only the route (6 to 45 seconds), or the answer already shown. A zoomed
-view that follows the route is being tried (`--view follow`; not yet picked at
-random). See
+view that follows the route, or the whole search (`--solve every`), is being
+tried (`--view follow`; not yet picked at random). See
 [the plan](docs/plan.md) and [the backlog](docs/backlog.md).
 
 ## Layout
@@ -50,14 +50,14 @@ Anything not chosen is random:
 | `--cell` | Cell size in screen pixels |
 | `--build` | `animated`, `instant` |
 | `--solve` | `every`, `route`, `shown` |
-| `--view` | `whole`, `follow` (route only) |
+| `--view` | `whole`, `follow` (not with `--solve shown`; route unless `every` is given) |
 | `--layout` | `current`, `web` |
 | `--seed` | Number of the first maze |
 
 The window prints each maze's recipe; give the same values to see it again.
 Other options: `--novsync`, `--seconds N`, and for `--shot`: `--size WxH`,
 `--scale S` (pixels per point), `--phase NAME` (`start`, `build`, `pause`,
-`clear`, `approach`, `solve`, `trace`, `return` or `hold`; `solve` unless given) and `--at F` (how far
+`clear`, `approach`, `solve`, `return`, `trace` or `hold`; `solve` unless given) and `--at F` (how far
 through that phase, 0 to 1).
 
 If `cargo` is not found, use `~/.cargo/bin/cargo`.

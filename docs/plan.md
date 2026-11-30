@@ -245,6 +245,27 @@ Order, with a watch after each:
 - Tests do not load the shader, so a mistake in it only shows on drawing
   (`--shot`, `--bench` or the window).
 
+### Step 3, part 1: as built (30 November 2026)
+
+Following every step at an even pace. Watched and accepted.
+
+- `--view follow --solve every` selects it. The maze is about 40 x 25, half the
+  size each way of a route-only one, because searching takes far longer.
+- 10 steps a second, entering a cell or backing out of one being a step each. A
+  solve takes 6 to 150 s, so long searches go faster.
+- Backing out, the head sweeps the abandoned colour towards the cell it came
+  from, turning corners. At a dead end it starts from the far side.
+- The camera follows every step, averaged as for the route.
+- Order of phases: solve, return to the whole maze, trace the answer, hold.
+- Returning to a junction to take another branch, the head goes from one branch
+  to the next without a step in the junction cell.
+
+Part 2: speed up runs back of more than 8 cells (4 times by about 32), and pull
+the view back by up to 1.5 times on runs of more than about 16.
+
+Measured on 1000 mazes of 40 x 25 at 10 steps a second, with part 2's faster
+runs: typically 1.5 minutes, 1 in 10 over 2.25, before the 150 s limit.
+
 ## 3D (round 4)
 
 Zoomed and following is the main view. Walls or tubes come from the same shape

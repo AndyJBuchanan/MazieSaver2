@@ -15,7 +15,7 @@ const MARGIN: f64 = 1.0;
 /// The camera starts slowing this many cells before it stops at an edge.
 const EASE: f64 = 3.0;
 
-/// The line the camera follows: a point for each cell of the route.
+/// The line the camera follows: a point for each cell the head goes through.
 pub(crate) struct Track {
     points: Vec<[f64; 2]>,
     /// The integral of the line from its start to each point.
@@ -33,6 +33,10 @@ impl Track {
             sums.push(sum);
         }
         Track { points, sums }
+    }
+
+    pub fn len(&self) -> usize {
+        self.points.len()
     }
 
     /// The integral from 0 to `s` cells along, the ends standing still beyond.

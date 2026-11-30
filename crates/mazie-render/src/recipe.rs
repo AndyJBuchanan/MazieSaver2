@@ -17,8 +17,14 @@ const LONGEST_ROUTE: f64 = 45.0;
 const FOLLOWED_CELLS_PER_SECOND: f64 = 8.0;
 const LONGEST_FOLLOWED: f64 = 120.0;
 
-/// A followed maze has this many cells along the screen's longer side.
+/// Searching every step with the camera following. Longer searches go faster.
+const FOLLOWED_STEPS_PER_SECOND: f64 = 10.0;
+const LONGEST_FOLLOWED_SEARCH: f64 = 150.0;
+
+/// A followed maze has this many cells along the screen's longer side: fewer
+/// when searching every step, which takes far longer than running the route.
 const FOLLOWED_ACROSS: f32 = 80.0;
+const SEARCHED_ACROSS: f32 = 40.0;
 
 const BUILD_CELLS_PER_SECOND: f64 = 4000.0;
 const SHORTEST_BUILD: f64 = 4.0;
@@ -98,7 +104,7 @@ impl Solve {
 pub enum View {
     /// The whole maze throughout.
     Whole,
-    /// Close in on the solver and follow it. Only the route-only solve so far.
+    /// Close in on the solver and follow it. The solve is never only shown.
     Follow,
 }
 
@@ -207,11 +213,24 @@ impl Recipe {
         }
 
         let view = choices.view.unwrap_or(View::Whole);
+        let solve = match view {
+            // Every step only when asked for, so far.
+            View::Follow => match choices.solve {
+                Some(Solve::Every) => Solve::Every,
+                _ => Solve::Route,
+            },
+            View::Whole => choices.solve.unwrap_or_else(|| match stream(6).unit() {
+                x if x < 0.6 => Solve::Every,
+                x if x < 0.85 => Solve::Route,
+                _ => Solve::Shown,
+            }),
+        };
 
         let cell = choices.cell.unwrap_or_else(|| {
             if view == View::Follow {
                 let across = screen.width.max(screen.height) as f32;
-                return (across / FOLLOWED_ACROSS).max(style.min_pixels()).round() as u32;
+                let cells = if solve == Solve::Every { SEARCHED_ACROSS } else { FOLLOWED_ACROSS };
+                return (across / cells).max(style.min_pixels()).round() as u32;
             }
             let fits = screen.width.min(screen.height) as f32 / MIN_CELLS;
             let (smallest, largest) = style.points();
@@ -232,14 +251,7 @@ impl Recipe {
             palette,
             wall: 0.15 + 0.15 * stream(5).unit(),
             animate_build: choices.animate_build.unwrap_or_else(|| stream(8).unit() < 0.5),
-            solve: match view {
-                View::Follow => Solve::Route,
-                View::Whole => choices.solve.unwrap_or_else(|| match stream(6).unit() {
-                    x if x < 0.6 => Solve::Every,
-                    x if x < 0.85 => Solve::Route,
-                    _ => Solve::Shown,
-                }),
-            },
+            solve,
             view,
             layout: choices
                 .layout
@@ -280,6 +292,11 @@ pub fn route_seconds(cells: usize, view: View) -> f64 {
         View::Follow => (FOLLOWED_CELLS_PER_SECOND, LONGEST_FOLLOWED),
     };
     (cells as f64 / rate).clamp(SHORTEST_SOLVE, longest)
+}
+
+/// How long a followed search of this many steps takes.
+pub fn followed_search_seconds(steps: usize) -> f64 {
+    (steps as f64 / FOLLOWED_STEPS_PER_SECOND).clamp(SHORTEST_SOLVE, LONGEST_FOLLOWED_SEARCH)
 }
 
 /// How long to spend showing a maze of this many cells being built.
@@ -432,6 +449,19 @@ mod tests {
         }
         assert_eq!([100, 4_000, 100_000].map(|n| route_seconds(n, View::Whole)), [6.0, 20.0, 45.0]);
         assert_eq!([20, 400, 5_000].map(|n| route_seconds(n, View::Follow)), [6.0, 50.0, 120.0]);
+    }
+
+    #[test]
+    fn followed_searches_use_smaller_mazes() {
+        let choices =
+            Choices { view: Some(View::Follow), solve: Some(Solve::Every), ..Default::default() };
+        for seed in 0..200 {
+            let r = Recipe::pick(seed, SCREEN, choices, None);
+            assert_eq!(r.solve, Solve::Every);
+            let (w, h) = r.maze_size(SCREEN);
+            assert!((38..=42).contains(&w) && (23..=27).contains(&h), "{w}x{h}");
+        }
+        assert_eq!([20, 900, 5_000].map(followed_search_seconds), [6.0, 90.0, 150.0]);
     }
 
     #[test]

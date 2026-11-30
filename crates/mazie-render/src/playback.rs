@@ -1,10 +1,11 @@
 //! One maze's round: build, pause, clear, solve, trace, hold, with the camera
-//! moving in and back out if it follows. It keeps the cell data up to date for
+//! moving in before the solve and back out after it if it follows. It keeps the cell data up to date for
 //! the renderer. No GPU calls.
 
 use crate::camera::{Track, between};
 use crate::recipe::{
-    Recipe, Solve, View, build_seconds, route_seconds, solve_seconds, trace_seconds,
+    Recipe, Solve, View, build_seconds, followed_search_seconds, route_seconds, solve_seconds,
+    trace_seconds,
 };
 use crate::view::Camera;
 use mazie_core::{BOTTOM, Build, Builder, Event, LEFT, Maze, RIGHT, TOP};
@@ -37,8 +38,8 @@ pub enum Phase {
     Clear,
     Approach,
     Solve,
-    Trace,
     Return,
+    Trace,
     Hold,
 }
 
@@ -50,8 +51,8 @@ impl Phase {
         Phase::Clear,
         Phase::Approach,
         Phase::Solve,
-        Phase::Trace,
         Phase::Return,
+        Phase::Trace,
         Phase::Hold,
     ];
 
@@ -156,20 +157,36 @@ impl Cells {
         self.change(cell as usize, STATE, state << 4);
     }
 
-    /// The cell the solver is part way into, how far (0 to 1), and the cell it
-    /// goes to next. With no next cell it makes for an opening, if there is one.
-    fn set_head(&mut self, head: Option<(usize, f32, Option<usize>)>) {
-        self.head = [0.0; 4];
-        self.head_exit = 0;
-        let Some((cell, progress, next)) = head else { return };
+    /// The cells to the left, right, top and bottom, with those sides' bits.
+    fn sides(&self, cell: usize) -> [(u8, Option<usize>); 4] {
         let (x, y) = (cell % self.width, cell / self.width);
-        // Entered from the open side already reached; the entrance, from outside.
-        let sides = [
+        [
             (LEFT, (x > 0).then(|| cell - 1)),
             (RIGHT, (x + 1 < self.width).then(|| cell + 1)),
             (TOP, (y > 0).then(|| cell - self.width)),
             (BOTTOM, (y + 1 < self.height).then(|| cell + self.width)),
-        ];
+        ]
+    }
+
+    /// Sides are counted from 0 here, in the order of `sides`.
+    fn put_head(&mut self, cell: usize, progress: f32, entry: usize, exit: Option<usize>) {
+        let (x, y) = (cell % self.width, cell / self.width);
+        self.head = [x as f32, y as f32, entry as f32 + 1.0, progress];
+        self.head_exit = exit.map_or(0, |side| side as u8 + 1);
+    }
+
+    fn no_head(&mut self) {
+        self.head = [0.0; 4];
+        self.head_exit = 0;
+    }
+
+    /// The cell the solver is part way into, how far (0 to 1), and the cell it
+    /// goes to next. With no next cell it makes for an opening, if there is one.
+    fn set_head(&mut self, head: Option<(usize, f32, Option<usize>)>) {
+        self.no_head();
+        let Some((cell, progress, next)) = head else { return };
+        // Entered from the open side already reached; the entrance, from outside.
+        let sides = self.sides(cell);
         let open = |bit: u8| self.texels[cell][0] & bit != 0;
         let from = sides
             .iter()
@@ -180,8 +197,23 @@ impl Cells {
             Some(next) => sides.iter().position(|&(_, n)| n == Some(next)),
             None => (0..4).find(|&s| s != from && open(sides[s].0) && sides[s].1.is_none()),
         };
-        self.head = [x as f32, y as f32, from as f32 + 1.0, progress];
-        self.head_exit = to.map_or(0, |side| side as u8 + 1);
+        self.put_head(cell, progress, from, to);
+    }
+
+    /// The head backing out of `cell`, towards the one neighbour still on the
+    /// search's path. It comes from the `child` just abandoned, or at a dead end
+    /// from the far side.
+    fn set_retreating_head(&mut self, cell: usize, progress: f32, child: Option<usize>) {
+        self.no_head();
+        let sides = self.sides(cell);
+        let parent = sides.iter().position(|&(bit, n)| {
+            self.texels[cell][0] & bit != 0 && n.is_some_and(|n| self.texels[n][0] & STATE == 0x10)
+        });
+        // The entrance has none, but is only abandoned if there is no way through.
+        let Some(parent) = parent else { return };
+        let from = child.and_then(|child| sides.iter().position(|&(_, n)| n == Some(child)));
+        // Sides come in opposite pairs.
+        self.put_head(cell, progress, from.unwrap_or(parent ^ 1), Some(parent));
     }
 }
 
@@ -212,12 +244,17 @@ impl Playback {
         }
         let first = if builder.is_some() { Phase::Start } else { Phase::Approach };
         let track = (recipe.view == View::Follow).then(|| {
-            let centres = events[route..].iter().rev().map(|&e| {
+            let centre = |&e: &Event| {
                 let (Event::Path(c) | Event::Visit(c) | Event::Abandon(c)) = e;
                 let c = c as usize;
                 [(c % maze.width) as f64 + 0.5, (c / maze.width) as f64 + 0.5]
-            });
-            Track::new(centres.collect())
+            };
+            // The head's way: every step of the search, or the route from the
+            // entrance.
+            Track::new(match recipe.solve {
+                Solve::Every => events[..route].iter().map(centre).collect(),
+                _ => events[route..].iter().rev().map(centre).collect(),
+            })
         });
         let mut playback = Playback {
             recipe,
@@ -238,10 +275,11 @@ impl Playback {
     fn enter(&mut self, phase: Phase) {
         let phase = match phase {
             Phase::Approach if self.track.is_none() => Phase::Solve,
-            Phase::Trace if self.recipe.solve != Solve::Every => Phase::Return,
+            Phase::Return if self.track.is_none() => Phase::Trace,
             other => other,
         };
         let phase = match phase {
+            Phase::Trace if self.recipe.solve != Solve::Every => Phase::Hold,
             // A solve that is only shown appears all at once.
             Phase::Solve if self.recipe.solve == Solve::Shown => {
                 for &event in &self.events {
@@ -249,7 +287,6 @@ impl Playback {
                 }
                 Phase::Hold
             }
-            Phase::Return if self.track.is_none() => Phase::Hold,
             other => other,
         };
         (self.phase, self.time, self.done) = (phase, 0.0, 0);
@@ -271,6 +308,7 @@ impl Playback {
             Phase::Solve if self.recipe.solve == Solve::Route => {
                 route_seconds(self.route_cells(), self.recipe.view)
             }
+            Phase::Solve if self.track.is_some() => followed_search_seconds(self.route),
             Phase::Solve => solve_seconds(self.route),
             Phase::Trace => trace_seconds(self.route_cells()),
             Phase::Return => RETURN_SECONDS,
@@ -285,9 +323,8 @@ impl Playback {
         let whole = Camera::whole(maze, screen);
         let Some(track) = &self.track else { return whole };
         // The head's tip is half a cell behind its cell's place on the track.
-        let at = |progress: f64| {
-            track.follow(progress * self.route_cells() as f64 - 0.5, maze, screen)
-        };
+        let at =
+            |progress: f64| track.follow(progress * track.len() as f64 - 0.5, maze, screen);
         let progress = (self.time / self.length()).min(1.0);
         match self.phase {
             Phase::Approach => {
@@ -340,9 +377,9 @@ impl Playback {
             Phase::Pause => Phase::Clear,
             Phase::Clear => Phase::Approach,
             Phase::Approach => Phase::Solve,
-            Phase::Solve => Phase::Trace,
-            Phase::Trace => Phase::Return,
-            Phase::Return => Phase::Hold,
+            Phase::Solve => Phase::Return,
+            Phase::Return => Phase::Trace,
+            Phase::Trace => Phase::Hold,
             Phase::Hold => return true,
         };
         self.enter(next);
@@ -357,7 +394,19 @@ impl Playback {
             self.cells.solve(event);
         }
         self.done = target;
+        self.cells.head_state = 1;
         let head = match self.events.get(start + target) {
+            // Backing out is only shown when following.
+            Some(&Event::Abandon(c)) if self.track.is_some() => {
+                // The event before is the child's, unless this is a dead end.
+                let child = match target.checked_sub(1).map(|k| self.events[start + k]) {
+                    Some(Event::Abandon(child)) => Some(child as usize),
+                    _ => None,
+                };
+                self.cells.head_state = 2;
+                self.cells.set_retreating_head(c as usize, position.fract() as f32, child);
+                return;
+            }
             Some(&Event::Visit(c)) => {
                 // Turn towards where the search goes from here, unless it backs
                 // straight out.
@@ -656,9 +705,55 @@ mod tests {
     }
 
     #[test]
+    fn followed_search_walks_cell_by_cell() {
+        for seed in 1..=8 {
+            let (maze, mut playback) = viewed(false, Solve::Every, View::Follow, Layout::Web, seed);
+            let search = maze.solve_depth_first()[..playback.route].to_vec();
+            playback.skip_to(Phase::Solve, 0.0);
+            let cell = |e: Event| {
+                let (Event::Path(c) | Event::Visit(c) | Event::Abandon(c)) = e;
+                c as usize
+            };
+            // The cells on the path from the entrance.
+            let mut stack: Vec<usize> = Vec::new();
+            for (k, &event) in search.iter().enumerate() {
+                let progress = (k as f64 + 0.5) / search.len() as f64;
+                let more = progress * playback.length() - playback.time;
+                playback.advance(more);
+                let [x, y, from, _] = playback.cells.head;
+                let here = cell(event);
+                assert_eq!(y as usize * WIDTH + x as usize, here);
+                let before = k.checked_sub(1).map(|j| search[j]);
+                match event {
+                    Event::Visit(_) => {
+                        assert_eq!(playback.cells.head_state, 1);
+                        assert_eq!(from as u8, side(&maze, here, stack.last().copied()));
+                        stack.push(here);
+                    }
+                    _ => {
+                        stack.pop();
+                        let parent = side(&maze, here, stack.last().copied());
+                        assert_eq!(playback.cells.head_state, 2);
+                        assert_eq!(playback.cells.head_exit, parent);
+                        match before {
+                            Some(Event::Abandon(c)) => {
+                                assert_eq!(from as u8, side(&maze, here, Some(c as usize)));
+                            }
+                            // A dead end: straight back from the far side.
+                            _ => assert_eq!(from as u8 - 1, (parent - 1) ^ 1),
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
     fn followed_round_keeps_the_head_in_view_without_jumps() {
-        for (build, seed) in [(true, 1), (false, 2), (false, 3), (false, 4), (false, 5)] {
-            let (_, mut playback) = viewed(build, Solve::Route, View::Follow, Layout::Web, seed);
+        let rounds = [(true, 1), (false, 2), (false, 3), (false, 4), (false, 5)];
+        let solves = [Solve::Route, Solve::Every];
+        for (solve, (build, seed)) in solves.into_iter().flat_map(|s| rounds.map(|r| (s, r))) {
+            let (maze, mut playback) = viewed(build, solve, View::Follow, Layout::Web, seed);
             let mut phases = Vec::new();
             let whole = playback.camera(SCREEN);
             let mut last = whole;
@@ -689,12 +784,19 @@ mod tests {
                 }
             }
             use Phase as P;
-            let expected: &[Phase] = if build {
-                &[P::Start, P::Build, P::Pause, P::Clear, P::Approach, P::Solve, P::Return, P::Hold]
-            } else {
-                &[P::Approach, P::Solve, P::Return, P::Hold]
-            };
+            let mut expected = vec![];
+            if build {
+                expected.extend([P::Start, P::Build, P::Pause, P::Clear]);
+            }
+            expected.extend([P::Approach, P::Solve, P::Return]);
+            if solve == Solve::Every {
+                expected.push(P::Trace);
+            }
+            expected.push(P::Hold);
             assert_eq!(phases, expected);
+            if solve == Solve::Every {
+                assert_eq!(playback.cells.texels, solved(&maze));
+            }
             assert_eq!((last.centre, last.cell_px, last.snap), (whole.centre, whole.cell_px, true));
         }
     }
