@@ -9,7 +9,7 @@
 //! --layout current|web.
 //! --seed N picks the first maze.
 
-use mazie_core::{Event, Maze};
+use mazie_core::{Builder, Event, Maze};
 use mazie_render::{
     Choices, Layout, PALETTES, Screen, Show, Style, request_device, surface_config, wgpu,
 };
@@ -220,12 +220,18 @@ fn generator_bench() {
     const SEEDS: u64 = 5;
     for (w, h) in [(216, 140), (504, 327), (1000, 1000), (2000, 2000), (3840, 2160)] {
         for layout in Layout::ALL {
-            let (mut generate, mut solve) = (0.0, 0.0);
+            let (mut generate, mut solve, mut stepped) = (0.0, 0.0, 0.0);
+            let (mut steps, mut bytes) = (0, 0);
             let (mut stragglers, mut dead_ends, mut route, mut events) = (0, 0, 0, 0);
             for seed in 1..=SEEDS {
                 let started = Instant::now();
                 let maze = Maze::generate_with(w, h, seed, layout);
                 generate += started.elapsed().as_secs_f64() * 1e3;
+                let started = Instant::now();
+                let mut builder = Builder::new(w, h, seed, layout);
+                steps += (&mut builder).count();
+                stepped += started.elapsed().as_secs_f64() * 1e3;
+                bytes = bytes.max(builder.working_bytes());
                 let started = Instant::now();
                 let solution = maze.solve_depth_first();
                 solve += started.elapsed().as_secs_f64() * 1e3;
@@ -248,6 +254,13 @@ fn generator_bench() {
                 100.0 * route as f64 / cells,
                 events as f64 / n,
                 mazie_render::solve_seconds((events as u64 / SEEDS) as usize),
+            );
+            println!(
+                "{w}x{h} {:<7}: stepped {:.1} ms in {:.0} steps, up to {:.1} MB",
+                layout.name(),
+                stepped / n,
+                steps as f64 / n,
+                bytes as f64 / 1e6,
             );
         }
     }

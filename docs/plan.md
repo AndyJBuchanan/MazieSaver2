@@ -64,8 +64,9 @@ The Unity demo (`../MazieSaver/Ref/MazeDemo`) did this:
 
 To bring it back, in 2D first and 3D later:
 
-- The generator can record events: **link** two cells, **reach** a cell at a
-  distance. Recording is off when generation is instant.
+- A stepped copy of the generator (`Builder` in `mazie-core`) hands out one
+  change at a time: **link** two cells, **reach** a cell at a distance. Nothing
+  is stored. Instant generation is separate, for mazes not shown being built.
 - Playback runs the phases in order: build, clear, solve, trace, hold. Any
   animated phase can be skipped.
 - A second one-byte texture holds the distance shading. It also allows "colour
@@ -102,8 +103,8 @@ To deal with:
 Order:
 
 1. Test the web layout for speed and looks. **Done**: passed, and both layouts look good.
-2. Record generation events in the core, with a test that replaying them
-   rebuilds the same maze.
+2. Step through generation in the core, with tests that it ends with the same
+   maze as instant generation. **Done**; see below.
 3. Playback phases and the build choice.
 4. Closed cells and distance shading, tile type by tile type.
 5. Add the web layout to the mix. **Done**, ahead of steps 2 to 4.
@@ -139,6 +140,28 @@ Both layouts are now in the mix, picked per maze; `--layout` forces one. Apple M
   share of the cells. Larger mazes take more solve steps, so where the animation
   is capped at 90 seconds the solver moves faster.
 - Five seeds is few for route length and solve steps, which vary a lot by maze.
+
+## Stepped generation: as built (30 November 2026)
+
+`Builder` shares the sweep, openings, direction picking and straggler rules with
+`Maze::generate_with`, but scores cells one at a time with its own copy of that
+loop. Tests compare the two on 10,000 small mazes and one of 600x400, in both
+layouts, and check that every cell is reached once, at its true distance, after
+the wall to it has opened.
+
+Apple M5, release build, `--bench`:
+
+| Maze | Stepped, ms for the whole build | Peak memory | Steps |
+|---|---|---|---|
+| 504x327 | 9 to 10 | 1.9 MB | 330,000 |
+| 1000x1000 | 56 to 59 | up to 13 MB | 2.0M |
+| 3840x2160 | 417 to 427 | 75 MB | 16.6M |
+
+- Sharing the pieces left instant generation 5 to 7% slower at 3840x2160 (about
+  20 ms), and about level at smaller sizes, as best of ten runs against the
+  version before.
+- Making a `Builder` runs the sweep once ahead, to know the openings from the
+  start. Playback (step 3) should allow for that on the render thread.
 
 ## Zoomed and scrolling view (round 3)
 

@@ -8,7 +8,9 @@
 //! from the entrance.
 
 mod rng;
+mod stepped;
 pub use rng::Rng;
+pub use stepped::{Build, Builder};
 
 pub const LEFT: u8 = 1;
 pub const RIGHT: u8 = 2;
@@ -99,36 +101,61 @@ impl Maze {
     }
 
     pub fn generate_with(width: usize, height: usize, seed: u64, layout: Layout) -> Maze {
+        let mut rng = Rng::new(seed);
+        let mut maze = Maze::closed(width, height);
+        for cell in 0..maze.sweep_length(layout) {
+            maze.sweep(cell, 0, &mut rng);
+        }
+        maze.open_ends(&mut rng);
+
+        let mut joiner = Joiner::new(&maze, layout);
+        joiner.run(&mut maze, &mut rng);
+        maze
+    }
+
+    /// A grid with every wall closed.
+    fn closed(width: usize, height: usize) -> Maze {
         let width = width.max(5);
         let height = height.max(5);
         assert!(width.saturating_mul(height) < u32::MAX as usize, "maze too large");
-        let mut rng = Rng::new(seed);
-        let mut maze = Maze { width, height, cells: vec![0; width * height], entrance: 0, exit: 0, stragglers: 0 };
+        Maze { width, height, cells: vec![0; width * height], entrance: 0, exit: 0, stragglers: 0 }
+    }
 
-        // Three quarters of the still isolated cells link to a random neighbour.
-        let links = if layout == Layout::Current { maze.cells.len() } else { 0 };
-        for cell in 0..links {
-            if maze.cells[cell] != 0 || rng.unit() > 0.75 {
-                continue;
+    /// How many cells the first sweep visits.
+    fn sweep_length(&self, layout: Layout) -> usize {
+        if layout == Layout::Current { self.cells.len() } else { 0 }
+    }
+
+    /// Three quarters of the still isolated cells link to a random neighbour.
+    /// `openings` are sides to ignore when judging whether a cell is isolated.
+    /// Returns the side opened, if any.
+    #[inline]
+    fn sweep(&mut self, cell: usize, openings: u8, rng: &mut Rng) -> Option<u8> {
+        if self.cells[cell] & !openings != 0 || rng.unit() > 0.75 {
+            return None;
+        }
+        loop {
+            let dir = DIRS[rng.below(4)];
+            if self.connect(cell, dir).is_some() {
+                return Some(dir);
             }
-            while maze.connect(cell, DIRS[rng.below(4)]).is_none() {}
         }
+    }
 
-        // Openings on two opposite edges.
+    /// Openings on two opposite edges.
+    fn open_ends(&mut self, rng: &mut Rng) {
+        let (width, height) = (self.width, self.height);
         if rng.unit() < 0.5 {
-            maze.entrance = rng.below(width);
-            maze.exit = (height - 1) * width + rng.below(width);
-            maze.cells[maze.entrance] |= TOP;
-            maze.cells[maze.exit] |= BOTTOM;
+            self.entrance = rng.below(width);
+            self.exit = (height - 1) * width + rng.below(width);
+            self.cells[self.entrance] |= TOP;
+            self.cells[self.exit] |= BOTTOM;
         } else {
-            maze.entrance = rng.below(height) * width;
-            maze.exit = rng.below(height) * width + width - 1;
-            maze.cells[maze.entrance] |= LEFT;
-            maze.cells[maze.exit] |= RIGHT;
+            self.entrance = rng.below(height) * width;
+            self.exit = rng.below(height) * width + width - 1;
+            self.cells[self.entrance] |= LEFT;
+            self.cells[self.exit] |= RIGHT;
         }
-
-        Joiner::new(&mut maze, layout).run(&mut rng);
-        maze
     }
 
     /// Depth-first search from entrance to exit, recorded step by step.
@@ -177,8 +204,7 @@ enum Entry {
 }
 
 /// Joins the small trees into one, tracking each cell's distance from the entrance.
-struct Joiner<'a> {
-    maze: &'a mut Maze,
+struct Joiner {
     layout: Layout,
     /// Distance from the entrance plus one; 0 means not reached yet.
     scores: Vec<u32>,
@@ -187,18 +213,18 @@ struct Joiner<'a> {
     pending: Vec<(usize, u32)>,
 }
 
-impl<'a> Joiner<'a> {
-    fn new(maze: &'a mut Maze, layout: Layout) -> Self {
+impl Joiner {
+    fn new(maze: &Maze, layout: Layout) -> Self {
         let scores = vec![0; maze.cells.len()];
-        Joiner { maze, layout, scores, frontier: Default::default(), pending: Vec::new() }
+        Joiner { layout, scores, frontier: Default::default(), pending: Vec::new() }
     }
 
-    fn has_unreached_neighbour(&self, cell: usize) -> bool {
-        DIRS.iter().filter_map(|&d| self.maze.neighbour(cell, d)).any(|n| self.scores[n] == 0)
+    fn has_unreached_neighbour(&self, maze: &Maze, cell: usize) -> bool {
+        DIRS.iter().filter_map(|&d| maze.neighbour(cell, d)).any(|n| self.scores[n] == 0)
     }
 
     /// Score everything newly reachable from `start`, depth first.
-    fn explore(&mut self, start: usize, score: u32) {
+    fn explore(&mut self, maze: &Maze, start: usize, score: u32) {
         self.pending.push((start, score));
         while let Some((cell, score)) = self.pending.pop() {
             if self.scores[cell] != 0 {
@@ -206,7 +232,7 @@ impl<'a> Joiner<'a> {
             }
             self.scores[cell] = score;
 
-            if cell == self.maze.exit {
+            if cell == maze.exit {
                 self.frontier.push_front(Entry::Grow { cell, score });
                 self.frontier.push_front(Entry::Stop);
             }
@@ -216,14 +242,14 @@ impl<'a> Joiner<'a> {
                 Some(Entry::Stop) => u32::MAX,
                 None => 0,
             };
-            if score > furthest && self.has_unreached_neighbour(cell) {
+            if score > furthest && self.has_unreached_neighbour(maze, cell) {
                 self.frontier.push_back(Entry::Grow { cell, score });
             }
 
             // Reversed, so that they come off the stack left, right, top, bottom.
             for &dir in DIRS.iter().rev() {
-                if self.maze.cells[cell] & dir != 0 {
-                    if let Some(n) = self.maze.neighbour(cell, dir) {
+                if maze.cells[cell] & dir != 0 {
+                    if let Some(n) = maze.neighbour(cell, dir) {
                         if self.scores[n] == 0 {
                             self.pending.push((n, score + 1));
                         }
@@ -236,7 +262,7 @@ impl<'a> Joiner<'a> {
     /// Pick a direction towards an unreached neighbour. The current layout is
     /// deliberately biased, as in the Swift version; the bias is part of its
     /// texture. The web layout shuffles evenly.
-    fn pick_unreached(&self, cell: usize, rng: &mut Rng) -> Option<u8> {
+    fn pick_unreached(&self, maze: &Maze, cell: usize, rng: &mut Rng) -> Option<u8> {
         let order = if self.layout == Layout::Web {
             shuffled(rng)
         } else if rng.unit() > 0.31 {
@@ -251,39 +277,48 @@ impl<'a> Joiner<'a> {
         };
         order
             .into_iter()
-            .find(|&d| self.maze.neighbour(cell, d).is_some_and(|n| self.scores[n] == 0))
+            .find(|&d| maze.neighbour(cell, d).is_some_and(|n| self.scores[n] == 0))
     }
 
-    fn run(&mut self, rng: &mut Rng) {
-        self.explore(self.maze.entrance, 1);
+    fn run(&mut self, maze: &mut Maze, rng: &mut Rng) {
+        self.explore(maze, maze.entrance, 1);
 
         while let Some(Entry::Grow { cell, score }) = self.frontier.pop_back() {
-            if let Some(dir) = self.pick_unreached(cell, rng) {
-                self.maze.connect(cell, dir);
+            if let Some(dir) = self.pick_unreached(maze, cell, rng) {
+                maze.connect(cell, dir);
                 self.scores[cell] = 0;
-                self.explore(cell, score);
+                self.explore(maze, cell, score);
             }
         }
-        self.join_stragglers(rng);
+        self.join_stragglers(maze, rng);
+    }
+
+    fn unreached(&self) -> usize {
+        self.scores.iter().filter(|&&s| s == 0).count()
+    }
+
+    /// If `cell` is unreached but beside a reached one, the side to open and
+    /// that neighbour's score.
+    fn straggler_link(&self, maze: &Maze, cell: usize, rng: &mut Rng) -> Option<(u8, u32)> {
+        if self.scores[cell] != 0 {
+            return None;
+        }
+        shuffled(rng).into_iter().find_map(|d| {
+            let n = maze.neighbour(cell, d)?;
+            (self.scores[n] != 0).then(|| (d, self.scores[n]))
+        })
     }
 
     /// The frontier only tracks the furthest cells, so join whatever is left.
-    fn join_stragglers(&mut self, rng: &mut Rng) {
-        self.maze.stragglers = self.scores.iter().filter(|&&s| s == 0).count();
-        let mut joined = self.maze.stragglers > 0;
+    fn join_stragglers(&mut self, maze: &mut Maze, rng: &mut Rng) {
+        maze.stragglers = self.unreached();
+        let mut joined = maze.stragglers > 0;
         while joined {
             joined = false;
             for cell in 0..self.scores.len() {
-                if self.scores[cell] != 0 {
-                    continue;
-                }
-                let reached = shuffled(rng).into_iter().find_map(|d| {
-                    let n = self.maze.neighbour(cell, d)?;
-                    (self.scores[n] != 0).then(|| (d, self.scores[n]))
-                });
-                if let Some((dir, score)) = reached {
-                    self.maze.connect(cell, dir);
-                    self.explore(cell, score + 1);
+                if let Some((dir, score)) = self.straggler_link(maze, cell, rng) {
+                    maze.connect(cell, dir);
+                    self.explore(maze, cell, score + 1);
                     self.frontier.clear();
                     joined = true;
                 }
@@ -316,6 +351,10 @@ mod tests {
         assert_eq!(half_edges / 2, m.cells.len() - 1, "loops");
     }
 
+    fn fingerprint(m: &Maze) -> u64 {
+        m.cells.iter().fold(0xcbf2_9ce4_8422_2325, |a, &c| (a ^ c as u64).wrapping_mul(0x100_0000_01b3))
+    }
+
     #[test]
     fn many_mazes_are_perfect() {
         for seed in 0..20_000 {
@@ -346,10 +385,19 @@ mod tests {
             (321, 200, 99, 0x6f0c_6807_e53f_adf5, 209, 64183),
         ] {
             let m = Maze::generate(w, h, seed);
-            let got = m.cells.iter().fold(0xcbf2_9ce4_8422_2325_u64, |a, &c| {
-                (a ^ c as u64).wrapping_mul(0x100_0000_01b3)
-            });
-            assert_eq!((got, m.entrance, m.exit), (hash, entrance, exit), "{w}x{h} seed {seed}");
+            assert_eq!((fingerprint(&m), m.entrance, m.exit), (hash, entrance, exit), "{w}x{h} seed {seed}");
+        }
+    }
+
+    #[test]
+    fn web_layout_is_unchanged() {
+        for (w, h, seed, hash, entrance, exit) in [
+            (5, 5, 0, 0x6b6d_fdfe_7668_6560_u64, 10, 4),
+            (64, 48, 3, 0xa276_f01d_361e_bc08, 44, 3047),
+            (321, 200, 99, 0xd554_92e4_3726_c758, 10, 64146),
+        ] {
+            let m = Maze::generate_with(w, h, seed, Layout::Web);
+            assert_eq!((fingerprint(&m), m.entrance, m.exit), (hash, entrance, exit), "{w}x{h} seed {seed}");
         }
     }
 

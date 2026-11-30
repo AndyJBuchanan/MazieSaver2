@@ -1,4 +1,5 @@
 /// Small seeded generator (SplitMix64), so any maze can be replayed.
+#[derive(Clone)]
 pub struct Rng(u64);
 
 impl Rng {
