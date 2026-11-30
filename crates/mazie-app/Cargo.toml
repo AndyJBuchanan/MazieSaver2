@@ -1,0 +1,11 @@
+[package]
+name = "mazie-app"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+mazie-core = { version = "0.1.0", path = "../mazie-core" }
+mazie-render = { version = "0.1.0", path = "../mazie-render" }
+png = "0.18.1"
+pollster = "1.0.3"
+winit = "0.30.13"

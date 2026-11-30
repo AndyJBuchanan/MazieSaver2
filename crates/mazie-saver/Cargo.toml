@@ -1,0 +1,10 @@
+[package]
+name = "mazie-saver"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+mazie-render = { version = "0.1.0", path = "../mazie-render" }
+
+[lib]
+crate-type = ["staticlib"]

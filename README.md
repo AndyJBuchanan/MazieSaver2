@@ -1,0 +1,97 @@
+# MazieSaver2
+
+Draws and solves very big mazes. Rust and wgpu; successor to
+[MazieSaver](https://github.com/AndyJBuchanan/MazieSaver).
+
+Priorities: **macOS first, Windows second**, Raspberry Pi (4 and 5) a distant
+third. Skip Pi work for now, but do not make choices that rule it out; ask if
+unsure.
+
+## Status (30 November 2026)
+
+A first trial that works on macOS, as a window and as a screensaver. Each maze
+is solved on screen by depth-first search in about 20 seconds, held for 4, then
+replaced. Colours and wall thickness are random. See [the plan](docs/plan.md) and
+[the backlog](docs/backlog.md).
+
+## Layout
+
+| Path | What it holds |
+|---|---|
+| `crates/mazie-core` | Maze generation and solving. No OS or graphics code. |
+| `crates/mazie-render` | Shader renderer (one texel per cell) and playback. |
+| `crates/mazie-app` | Development window, benchmark, picture export. |
+| `crates/mazie-saver` | C interface used by the macOS screensaver. |
+| `hosts/macos` | Swift shell, build script and load test for the `.saver`. |
+| `docs` | Backlog, and the design options with the order of work. |
+
+## Build and run
+
+Needs stable Rust (installed with rustup; 1.100.1 used) and, for the
+screensaver, the Xcode Command Line Tools. Full Xcode is not needed.
+
+    cargo test --release
+    cargo run --release -p mazie-app                          # window, Esc quits
+    cargo run --release -p mazie-app -- --fullscreen --cell 6
+    cargo run --release -p mazie-app -- --bench
+    cargo run --release -p mazie-app -- --shot build/shot.png
+
+Other options: `--novsync`, `--seconds N`. `--cell` is the cell size in screen
+pixels (default 6).
+
+If `cargo` is not found, use `~/.cargo/bin/cargo`.
+
+## macOS screensaver
+
+    hosts/macos/build.sh                      # makes build/MazieSaver2.saver
+    swiftc -O hosts/macos/loadtest.swift -o build/loadtest
+    build/loadtest build/MazieSaver2.saver            # visible window
+    build/loadtest build/MazieSaver2.saver --hidden   # window never shown
+
+Install or update for the current user:
+
+    rm -rf ~/Library/"Screen Savers"/MazieSaver2.saver
+    ditto build/MazieSaver2.saver ~/Library/"Screen Savers"/MazieSaver2.saver
+    pkill -x legacyScreenSaver     # otherwise the old build stays loaded
+
+Then reopen System Settings, Wallpaper, Screen Saver. Cells are 3 points (2 in
+the preview).
+
+Messages from the saver:
+
+    /usr/bin/log show --last 5m --predicate 'subsystem == "uk.co.globbits.MazieSaver2"'
+
+### Signing and notarising
+
+`build.sh` signs with a Developer ID (hardened runtime, timestamp) if
+`CODESIGN_IDENTITY` is set, or is given in `hosts/macos/signing.local.env`
+(ignored by Git). Otherwise it signs ad hoc.
+
+Not yet done: notarising. It is not needed for a local build, but is for anything
+others download. The MID-Xfr-App project (`../MID-Xfr-App/scripts`) already does
+it with `notarytool` and a keychain profile; that profile has not been tried here.
+
+### Things learnt the hard way
+
+- Apple's host appears to report the saver's window as hidden, and wgpu then
+  skips every frame (black screen). The Metal layer's delegate in
+  `MazieSaver2View.swift` reports no window, which avoids the check. The cost:
+  wgpu no longer protects against stalls when the window really is hidden.
+- `NSLog` text is hidden as `<private>` in that host; use `Logger` with public
+  values.
+- The saver exits the host process after `com.apple.screensaver.willstop`, a
+  workaround for hosts left running on recent macOS. Its effect is unverified.
+
+## Trial results (Apple M5, Metal)
+
+- Off-screen at 3840x2160, mazes up to 2048x2048: 0.7 to 0.8 ms per frame.
+- Full screen 2940x1846 with a 980x615 maze: a steady 60 frames a second.
+- 1000x1000 maze: generated in 47 ms, solved in 8 ms.
+- `.saver` confirmed working in Apple's screensaver host.
+
+## Not yet verified or handled
+
+- Windows and Raspberry Pi: not built or run.
+- Memory and process behaviour over long runs; more than one display.
+- Apple silicon only; no Intel build.
+- Resizing the app window scales the maze rather than making a new one.

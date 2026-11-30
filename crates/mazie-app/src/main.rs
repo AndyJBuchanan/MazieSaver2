@@ -1,0 +1,206 @@
+//! Development window and benchmark.
+//!
+//! mazie-app [--cell PIXELS] [--fullscreen] [--novsync] [--seconds N]
+//! mazie-app --bench
+//! mazie-app --shot FILE.png [--cell PIXELS]
+
+use mazie_core::Maze;
+use mazie_render::{Show, request_device, surface_config, wgpu};
+use std::sync::Arc;
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use winit::application::ApplicationHandler;
+use winit::event::{ElementState, WindowEvent};
+use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
+use winit::keyboard::{Key, NamedKey};
+use winit::window::{Fullscreen, Window, WindowId};
+
+mod offscreen;
+
+struct Options {
+    cell: u32,
+    fullscreen: bool,
+    vsync: bool,
+    seconds: Option<f64>,
+}
+
+fn seed() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(1, |d| d.as_nanos() as u64)
+}
+
+struct Running {
+    window: Arc<Window>,
+    surface: wgpu::Surface<'static>,
+    config: wgpu::SurfaceConfiguration,
+    device: wgpu::Device,
+    queue: wgpu::Queue,
+    show: Show,
+    started: Instant,
+    last: Instant,
+    report: Instant,
+    frames: u32,
+}
+
+struct App {
+    options: Options,
+    running: Option<Running>,
+}
+
+impl App {
+    fn start(&self, event_loop: &ActiveEventLoop) -> Result<Running, String> {
+        let mut attributes = Window::default_attributes()
+            .with_title("Mazie")
+            .with_inner_size(winit::dpi::LogicalSize::new(1280, 800));
+        if self.options.fullscreen {
+            attributes = attributes.with_fullscreen(Some(Fullscreen::Borderless(None)));
+        }
+        let window = Arc::new(event_loop.create_window(attributes).map_err(|e| e.to_string())?);
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_with_display_handle(
+            Box::new(event_loop.owned_display_handle()),
+        ));
+        let surface = instance.create_surface(window.clone()).map_err(|e| e.to_string())?;
+        let (adapter, device, queue) = request_device(&instance, Some(&surface))?;
+        let size = window.inner_size();
+        let config =
+            surface_config(&surface, &adapter, size.width, size.height, self.options.vsync)?;
+        surface.configure(&device, &config);
+        let show = Show::new(
+            &device,
+            config.format,
+            (config.width / self.options.cell) as usize,
+            (config.height / self.options.cell) as usize,
+            seed(),
+        );
+        let info = adapter.get_info();
+        println!(
+            "{} ({:?}), window {}x{}, maze {:?}",
+            info.name, info.backend, config.width, config.height, show.size()
+        );
+        let now = Instant::now();
+        Ok(Running {
+            window,
+            surface,
+            config,
+            device,
+            queue,
+            show,
+            started: now,
+            last: now,
+            report: now,
+            frames: 0,
+        })
+    }
+}
+
+impl Running {
+    fn frame(&mut self) {
+        let now = Instant::now();
+        self.show.advance(&self.device, (now - self.last).as_secs_f64().min(0.1));
+        self.last = now;
+
+        use wgpu::CurrentSurfaceTexture as Next;
+        let texture = match self.surface.get_current_texture() {
+            Next::Success(t) | Next::Suboptimal(t) => t,
+            Next::Outdated | Next::Lost => {
+                self.surface.configure(&self.device, &self.config);
+                return;
+            }
+            _ => return,
+        };
+        let target = texture.texture.create_view(&Default::default());
+        let mut encoder = self.device.create_command_encoder(&Default::default());
+        self.show.view.draw(
+            &self.queue,
+            &mut encoder,
+            &target,
+            (self.config.width, self.config.height),
+        );
+        self.queue.submit([encoder.finish()]);
+        self.queue.present(texture);
+
+        self.frames += 1;
+        let since = (now - self.report).as_secs_f64();
+        if since >= 1.0 {
+            println!("{:.0} frames/s", self.frames as f64 / since);
+            (self.frames, self.report) = (0, now);
+        }
+    }
+}
+
+impl ApplicationHandler for App {
+    fn resumed(&mut self, event_loop: &ActiveEventLoop) {
+        if self.running.is_some() {
+            return;
+        }
+        match self.start(event_loop) {
+            Ok(r) => self.running = Some(r),
+            Err(e) => {
+                eprintln!("could not start: {e}");
+                event_loop.exit();
+            }
+        }
+    }
+
+    fn window_event(&mut self, event_loop: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
+        let Some(r) = self.running.as_mut() else { return };
+        match event {
+            WindowEvent::CloseRequested => event_loop.exit(),
+            WindowEvent::KeyboardInput { event, .. }
+                if event.state == ElementState::Pressed
+                    && event.logical_key == Key::Named(NamedKey::Escape) =>
+            {
+                event_loop.exit()
+            }
+            WindowEvent::Resized(size) if size.width > 0 && size.height > 0 => {
+                (r.config.width, r.config.height) = (size.width, size.height);
+                r.surface.configure(&r.device, &r.config);
+            }
+            WindowEvent::RedrawRequested => r.frame(),
+            _ => {}
+        }
+    }
+
+    fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        if let Some(r) = &self.running {
+            if self.options.seconds.is_some_and(|s| r.started.elapsed().as_secs_f64() >= s) {
+                event_loop.exit();
+            }
+            r.window.request_redraw();
+        }
+    }
+}
+
+fn main() -> Result<(), String> {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let flag = |name: &str| args.iter().any(|a| a == name);
+    let value = |name: &str| args.iter().position(|a| a == name).and_then(|i| args.get(i + 1));
+    let options = Options {
+        cell: value("--cell").and_then(|v| v.parse().ok()).unwrap_or(6).max(1),
+        fullscreen: flag("--fullscreen"),
+        vsync: !flag("--novsync"),
+        seconds: value("--seconds").and_then(|v| v.parse().ok()),
+    };
+
+    if flag("--bench") {
+        for (w, h) in [(216, 140), (504, 327), (1000, 1000), (2000, 2000)] {
+            let started = Instant::now();
+            let maze = Maze::generate(w, h, 1);
+            let generate = started.elapsed();
+            let started = Instant::now();
+            let events = maze.solve_depth_first();
+            println!(
+                "{w}x{h}: generate {:.1} ms, solve {:.1} ms ({} events)",
+                generate.as_secs_f64() * 1e3,
+                started.elapsed().as_secs_f64() * 1e3,
+                events.len()
+            );
+        }
+        return offscreen::bench();
+    }
+    if let Some(path) = value("--shot") {
+        return offscreen::shot(path, options.cell);
+    }
+
+    let event_loop = EventLoop::new().map_err(|e| e.to_string())?;
+    event_loop.set_control_flow(ControlFlow::Poll);
+    event_loop.run_app(&mut App { options, running: None }).map_err(|e| e.to_string())
+}
