@@ -4,14 +4,15 @@ Wishes from Andy, not yet built. [The plan](plan.md) gives their order.
 
 ## Variety (the full version picks these at random per maze)
 
-- [ ] Scale (cell size). 3 pixels is probably too fine as a fixed size.
-- [ ] Colours.
+- [x] Scale (cell size). 3 pixels is probably too fine as a fixed size.
+- [x] Colours.
 - [ ] Rendering scheme: 2D or 3D, animated or static solve, and so on.
-- [ ] Pace in proportion to maze size, instead of a fixed 20 seconds per solve.
+- [x] Pace in proportion to maze size, instead of a fixed 20 seconds per solve.
 
 ## Colour
 
-- [ ] A way to pick "nice" colour sets, replacing fully random colours.
+- [x] A way to pick "nice" colour sets, replacing fully random colours.
+- [ ] Revisit the colour sets: Andy does not like all the combinations.
 
 ## Views and rendering
 

@@ -1,6 +1,6 @@
 //! Drawing without a window: timing, and pictures for checking the output.
 
-use mazie_render::{Show, request_device, wgpu};
+use mazie_render::{Choices, Screen, Show, Style, request_device, wgpu};
 use std::time::Instant;
 
 const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
@@ -31,19 +31,30 @@ pub fn bench() -> Result<(), String> {
     let (sw, sh) = (3840, 2160);
     let texture = target(&device, sw, sh);
     let view = texture.create_view(&Default::default());
-    for (w, h) in [(640, 360), (960, 540), (1920, 1080), (2048, 2048)] {
-        let mut show = Show::new(&device, FORMAT, w, h, 1);
-        let frames = 600;
+    let screen = Screen { width: sw, height: sh, scale: 2.0 };
+    let styles = Style::ALL.map(|s| (s, 12));
+    // Then the largest mazes: tiny cells, down to less than a pixel each.
+    for (style, cell) in styles.into_iter().chain([(Style::Walls, 6), (Style::Walls, 2), (Style::Walls, 1)]) {
+        let choices = Choices {
+            style: Some(style),
+            cell: Some(cell),
+            palette: Some(0),
+            animate_solve: Some(true),
+        };
+        let mut show = Show::new(&device, FORMAT, screen, choices, 1);
+        let frames = 300;
         let started = Instant::now();
         for _ in 0..frames {
             show.advance(&device, 1.0 / 60.0);
             let mut encoder = device.create_command_encoder(&Default::default());
-            show.view.draw(&queue, &mut encoder, &view, (sw, sh));
+            show.draw(&queue, &mut encoder, &view, (sw, sh));
             queue.submit([encoder.finish()]);
             device.poll(wgpu::PollType::wait_indefinitely()).map_err(|e| e.to_string())?;
         }
+        let (w, h) = show.size();
         println!(
-            "{w}x{h} maze at {sw}x{sh}: {:.2} ms per frame while solving",
+            "{} {w}x{h} at {sw}x{sh}: {:.2} ms per frame while solving",
+            style.name(),
             started.elapsed().as_secs_f64() * 1e3 / frames as f64
         );
     }
@@ -51,27 +62,30 @@ pub fn bench() -> Result<(), String> {
 }
 
 /// Save a picture taken part way through a solve.
-pub fn shot(path: &str, cell: u32) -> Result<(), String> {
+pub fn shot(path: &str, screen: Screen, choices: Choices, seed: u64, at: f64) -> Result<(), String> {
     let (_, device, queue) = gpu()?;
-    let (sw, sh) = (1280u32, 768u32);
+    let (sw, sh) = (screen.width, screen.height);
     let texture = target(&device, sw, sh);
-    let mut show = Show::new(&device, FORMAT, (sw / cell) as usize, (sh / cell) as usize, 11);
-    show.advance(&device, 11.0);
+    let mut show = Show::new(&device, FORMAT, screen, choices, seed);
+    show.skip_to(at);
+    println!("{}, maze {:?}", show.recipe().describe(), show.size());
+    // Rows copied out of a texture are padded to a multiple of 256 bytes.
+    let stride = (sw * 4).next_multiple_of(256);
     let buffer = device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("readback"),
-        size: (sw * sh * 4) as u64,
+        size: (stride * sh) as u64,
         usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
         mapped_at_creation: false,
     });
     let mut encoder = device.create_command_encoder(&Default::default());
-    show.view.draw(&queue, &mut encoder, &texture.create_view(&Default::default()), (sw, sh));
+    show.draw(&queue, &mut encoder, &texture.create_view(&Default::default()), (sw, sh));
     encoder.copy_texture_to_buffer(
         texture.as_image_copy(),
         wgpu::TexelCopyBufferInfo {
             buffer: &buffer,
             layout: wgpu::TexelCopyBufferLayout {
                 offset: 0,
-                bytes_per_row: Some(sw * 4),
+                bytes_per_row: Some(stride),
                 rows_per_image: None,
             },
         },
@@ -80,7 +94,9 @@ pub fn shot(path: &str, cell: u32) -> Result<(), String> {
     queue.submit([encoder.finish()]);
     buffer.slice(..).map_async(wgpu::MapMode::Read, |r| r.expect("map failed"));
     device.poll(wgpu::PollType::wait_indefinitely()).map_err(|e| e.to_string())?;
-    let pixels = buffer.slice(..).get_mapped_range().map_err(|e| e.to_string())?;
+    let padded = buffer.slice(..).get_mapped_range().map_err(|e| e.to_string())?;
+    let pixels: Vec<u8> =
+        padded.chunks(stride as usize).flat_map(|row| &row[..(sw * 4) as usize]).copied().collect();
 
     let file = std::fs::File::create(path).map_err(|e| e.to_string())?;
     let mut png = png::Encoder::new(std::io::BufWriter::new(file), sw, sh);

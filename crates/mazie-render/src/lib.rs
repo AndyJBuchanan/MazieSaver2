@@ -1,10 +1,14 @@
 //! wgpu drawing and playback. Knows nothing about windows or screensavers.
 
+mod palette;
+mod recipe;
 mod show;
 mod view;
 
+pub use palette::{PALETTES, Palette};
+pub use recipe::{Choices, Recipe, Screen, Style};
 pub use show::Show;
-pub use view::MazeView;
+pub use view::{Camera, MazeView};
 pub use wgpu;
 
 /// A device that works within the limits of modest hardware (the Pi included),

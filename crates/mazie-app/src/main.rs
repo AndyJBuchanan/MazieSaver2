@@ -1,11 +1,17 @@
 //! Development window and benchmark.
 //!
-//! mazie-app [--cell PIXELS] [--fullscreen] [--novsync] [--seconds N]
+//! mazie-app [choices] [--fullscreen] [--novsync] [--seconds N]
 //! mazie-app --bench
-//! mazie-app --shot FILE.png [--cell PIXELS]
+//! mazie-app --shot FILE.png [choices] [--size WxH] [--scale S] [--at FRACTION]
+//!
+//! Choices, otherwise random: --style walls|lines|pipes|neon|caves,
+//! --palette NAME|generated, --cell PIXELS, --solve animated|shown.
+//! --seed N picks the first maze.
 
 use mazie_core::Maze;
-use mazie_render::{Show, request_device, surface_config, wgpu};
+use mazie_render::{
+    Choices, PALETTES, Screen, Show, Style, request_device, surface_config, wgpu,
+};
 use std::sync::Arc;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use winit::application::ApplicationHandler;
@@ -17,7 +23,8 @@ use winit::window::{Fullscreen, Window, WindowId};
 mod offscreen;
 
 struct Options {
-    cell: u32,
+    choices: Choices,
+    seed: Option<u64>,
     fullscreen: bool,
     vsync: bool,
     seconds: Option<f64>,
@@ -38,6 +45,8 @@ struct Running {
     last: Instant,
     report: Instant,
     frames: u32,
+    /// Seed of the maze last announced.
+    announced: u64,
 }
 
 struct App {
@@ -63,17 +72,17 @@ impl App {
         let config =
             surface_config(&surface, &adapter, size.width, size.height, self.options.vsync)?;
         surface.configure(&device, &config);
-        let show = Show::new(
-            &device,
-            config.format,
-            (config.width / self.options.cell) as usize,
-            (config.height / self.options.cell) as usize,
-            seed(),
-        );
+        let screen = Screen {
+            width: config.width,
+            height: config.height,
+            scale: window.scale_factor() as f32,
+        };
+        let first = self.options.seed.unwrap_or_else(seed);
+        let show = Show::new(&device, config.format, screen, self.options.choices, first);
         let info = adapter.get_info();
         println!(
-            "{} ({:?}), window {}x{}, maze {:?}",
-            info.name, info.backend, config.width, config.height, show.size()
+            "{} ({:?}), window {}x{}",
+            info.name, info.backend, config.width, config.height
         );
         let now = Instant::now();
         Ok(Running {
@@ -87,6 +96,7 @@ impl App {
             last: now,
             report: now,
             frames: 0,
+            announced: first.wrapping_sub(1),
         })
     }
 }
@@ -96,6 +106,10 @@ impl Running {
         let now = Instant::now();
         self.show.advance(&self.device, (now - self.last).as_secs_f64().min(0.1));
         self.last = now;
+        if self.show.recipe().seed != self.announced {
+            self.announced = self.show.recipe().seed;
+            println!("{}, maze {:?}", self.show.recipe().describe(), self.show.size());
+        }
 
         use wgpu::CurrentSurfaceTexture as Next;
         let texture = match self.surface.get_current_texture() {
@@ -108,7 +122,7 @@ impl Running {
         };
         let target = texture.texture.create_view(&Default::default());
         let mut encoder = self.device.create_command_encoder(&Default::default());
-        self.show.view.draw(
+        self.show.draw(
             &self.queue,
             &mut encoder,
             &target,
@@ -153,6 +167,7 @@ impl ApplicationHandler for App {
             WindowEvent::Resized(size) if size.width > 0 && size.height > 0 => {
                 (r.config.width, r.config.height) = (size.width, size.height);
                 r.surface.configure(&r.device, &r.config);
+                r.show.resize(size.width, size.height);
             }
             WindowEvent::RedrawRequested => r.frame(),
             _ => {}
@@ -169,12 +184,38 @@ impl ApplicationHandler for App {
     }
 }
 
+/// Read the forced choices; a name that is not known is an error.
+fn choices<'a>(value: &impl Fn(&str) -> Option<&'a String>) -> Result<Choices, String> {
+    let style = value("--style")
+        .map(|v| {
+            Style::ALL.into_iter().find(|s| s.name() == v).ok_or(format!("unknown style {v}"))
+        })
+        .transpose()?;
+    let palette = value("--palette")
+        .map(|v| match PALETTES.iter().position(|p| p.name == v) {
+            Some(i) => Ok(i),
+            None if v == "generated" => Ok(PALETTES.len()),
+            None => Err(format!("unknown palette {v}")),
+        })
+        .transpose()?;
+    let animate_solve = value("--solve")
+        .map(|v| match v.as_str() {
+            "animated" => Ok(true),
+            "shown" => Ok(false),
+            _ => Err(format!("--solve is animated or shown, not {v}")),
+        })
+        .transpose()?;
+    let cell = value("--cell").and_then(|v| v.parse().ok()).map(|c: u32| c.max(1));
+    Ok(Choices { style, cell, palette, animate_solve })
+}
+
 fn main() -> Result<(), String> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let flag = |name: &str| args.iter().any(|a| a == name);
     let value = |name: &str| args.iter().position(|a| a == name).and_then(|i| args.get(i + 1));
     let options = Options {
-        cell: value("--cell").and_then(|v| v.parse().ok()).unwrap_or(6).max(1),
+        choices: choices(&value)?,
+        seed: value("--seed").and_then(|v| v.parse().ok()),
         fullscreen: flag("--fullscreen"),
         vsync: !flag("--novsync"),
         seconds: value("--seconds").and_then(|v| v.parse().ok()),
@@ -197,7 +238,14 @@ fn main() -> Result<(), String> {
         return offscreen::bench();
     }
     if let Some(path) = value("--shot") {
-        return offscreen::shot(path, options.cell);
+        let (width, height) = value("--size")
+            .and_then(|v| v.split_once('x'))
+            .and_then(|(w, h)| Some((w.parse().ok()?, h.parse().ok()?)))
+            .unwrap_or((1280, 768));
+        let scale = value("--scale").and_then(|v| v.parse().ok()).unwrap_or(2.0);
+        let at = value("--at").and_then(|v| v.parse().ok()).unwrap_or(0.55);
+        let screen = Screen { width, height, scale };
+        return offscreen::shot(path, screen, options.choices, options.seed.unwrap_or(11), at);
     }
 
     let event_loop = EventLoop::new().map_err(|e| e.to_string())?;

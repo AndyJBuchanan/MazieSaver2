@@ -1,20 +1,52 @@
 // One full-screen triangle. Each pixel looks up its cell in a texture, so draw
 // cost depends on the screen size, not on the size of the maze.
+//
+// Kept apart so that later views and 3D can reuse them:
+//   camera  - screen pixel to a point in the maze
+//   shapes  - point in a cell and its open sides to a distance (no colour)
+//   shading - distance and solver state to a colour
 
 struct View {
-    origin: vec2<f32>,      // top left of the maze, in pixels
-    cell_px: f32,
-    wall: f32,              // wall thickness as a fraction of a cell
-    wall_colour: vec4<f32>,
+    origin: vec2<f32>,      // screen position of the maze's top left, in pixels
+    cell_px: f32,           // pixels per cell; need not be a whole number
+    inset: f32,             // half a wall's thickness, in cells (walls, lines)
+    style: vec4<f32>,       // x: tile type
+    head: vec4<f32>,        // cell x, cell y, side entered (0 none), progress
+    wall: vec4<f32>,
     floor_colour: vec4<f32>,
-    visited_colour: vec4<f32>,
-    dead_colour: vec4<f32>,
-    path_colour: vec4<f32>,
+    visited: vec4<f32>,
+    dead: vec4<f32>,
+    path: vec4<f32>,
+    idle: vec4<f32>,        // unvisited pipes and neon lines
 }
 
 @group(0) @binding(0) var<uniform> view: View;
 // Bits 0-3: open left, right, top, bottom. Bits 4-5: solver state.
 @group(0) @binding(1) var cells: texture_2d<u32>;
+
+const LEFT: u32 = 1u;
+const RIGHT: u32 = 2u;
+const TOP: u32 = 4u;
+const BOTTOM: u32 = 8u;
+
+const WALLS: u32 = 0u;
+const LINES: u32 = 1u;
+const PIPES: u32 = 2u;
+const NEON: u32 = 3u;
+const CAVES: u32 = 4u;
+
+// Pipe proportions from the web version, which drew on a 640 unit tile, but with
+// bigger collars so that they still show on small cells.
+const PIPE: f32 = 0.28125;          // half width of a pipe
+const COLLAR: f32 = 0.39;           // half width of a collar
+const COLLAR_DEPTH: f32 = 0.125;    // depth of the half collar at each opening
+const END_DEPTH: f32 = 0.1406;      // depth of a dead end's collar
+const CAVE: f32 = 0.36;             // half width of a cave passage
+
+struct Shape {
+    d: f32,         // signed distance to the edge in cells, negative inside
+    across: f32,    // 0 on the centre line, 1 at the edge
+}
 
 @vertex
 fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4<f32> {
@@ -22,48 +54,228 @@ fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4<f32> {
     return vec4<f32>(p * 2.0 - 1.0, 0.0, 1.0);
 }
 
-fn state_colour(state: u32) -> vec4<f32> {
+// How much of this pixel is inside an edge at distance d.
+fn cover(d: f32) -> f32 {
+    return clamp(0.5 - d * view.cell_px, 0.0, 1.0);
+}
+
+fn box_distance(p: vec2<f32>, half_size: vec2<f32>) -> f32 {
+    let q = abs(p) - half_size;
+    return length(max(q, vec2<f32>(0.0))) + min(max(q.x, q.y), 0.0);
+}
+
+// ---- Shapes. q is measured from the middle of the cell, -0.5 to 0.5. ----
+
+// Square passages: a centre square and an arm to each open side. Arms run past
+// the cell edge so that there is no seam between neighbours.
+fn square_shape(q: vec2<f32>, open: u32, half_width: f32) -> Shape {
+    let h = vec2<f32>(half_width);
+    var d = box_distance(q, h);
+    let along_x = vec2<f32>(0.5, half_width);
+    let along_y = vec2<f32>(half_width, 0.5);
+    if ((open & LEFT) != 0u) { d = min(d, box_distance(q + vec2<f32>(0.5, 0.0), along_x)); }
+    if ((open & RIGHT) != 0u) { d = min(d, box_distance(q - vec2<f32>(0.5, 0.0), along_x)); }
+    if ((open & TOP) != 0u) { d = min(d, box_distance(q + vec2<f32>(0.0, 0.5), along_y)); }
+    if ((open & BOTTOM) != 0u) { d = min(d, box_distance(q - vec2<f32>(0.0, 0.5), along_y)); }
+    return Shape(d, 0.0);
+}
+
+// Distances to the centre lines: x for the horizontal one, y for the vertical.
+// A large number where there is no such line.
+fn centre_lines(q: vec2<f32>, open: u32) -> vec2<f32> {
+    var out = vec2<f32>(10.0);
+    if ((open & (LEFT | RIGHT)) != 0u) {
+        let lo = select(0.0, -1.0, (open & LEFT) != 0u);
+        let hi = select(0.0, 1.0, (open & RIGHT) != 0u);
+        out.x = length(vec2<f32>(q.x - clamp(q.x, lo, hi), q.y));
+    }
+    if ((open & (TOP | BOTTOM)) != 0u) {
+        let lo = select(0.0, -1.0, (open & TOP) != 0u);
+        let hi = select(0.0, 1.0, (open & BOTTOM) != 0u);
+        out.y = length(vec2<f32>(q.x, q.y - clamp(q.y, lo, hi)));
+    }
+    return out;
+}
+
+// Rounded passages, with the inside of each turn filled in a little.
+fn cave_shape(q: vec2<f32>, open: u32) -> Shape {
+    let line = centre_lines(q, open);
+    let k = 0.1;
+    let h = max(k - abs(line.x - line.y), 0.0) / k;
+    let d = min(line.x, line.y) - h * h * k * 0.25 - CAVE;
+    return Shape(d, clamp(1.0 + d / CAVE, 0.0, 1.0));
+}
+
+fn neon_shape(q: vec2<f32>, open: u32) -> Shape {
+    let line = centre_lines(q, open);
+    let s = min(line.x, line.y);
+    return Shape(s, clamp(s / 0.5, 0.0, 1.0));
+}
+
+fn add_part(shape: Shape, d: f32, across: f32) -> Shape {
+    var out = shape;
+    if (d <= 0.0) { out.across = min(out.across, across); }
+    out.d = min(out.d, d);
+    return out;
+}
+
+// A collar across the pipe running towards `side`. `along` increases towards
+// that side, `off` is the distance from the pipe's centre line.
+fn add_collar(shape: Shape, along: f32, off: f32, lo: f32, hi: f32) -> Shape {
+    let ends = max(lo - along, along - hi);
+    let amount = cover(ends) * step(off, COLLAR);
+    var out = shape;
+    out.across = mix(out.across, min(off / COLLAR, 1.0), amount);
+    out.d = min(out.d, max(ends, off - COLLAR));
+    return out;
+}
+
+fn add_collars(shape: Shape, along: f32, off: f32, dead_end: bool) -> Shape {
+    // The upper limit is past the cell edge: the neighbour carries it on.
+    var out = add_collar(shape, along, off, 0.5 - COLLAR_DEPTH, 1.0);
+    if (dead_end) {
+        out = add_collar(out, along, off, -END_DEPTH, 0.0);
+    }
+    return out;
+}
+
+// The web version's pipes.
+fn pipe_shape(q: vec2<f32>, open: u32) -> Shape {
+    var shape = Shape(10.0, 1.0);
+    let horizontal = open & (LEFT | RIGHT);
+    let vertical = open & (TOP | BOTTOM);
+    let a = abs(q);
+
+    if (countOneBits(horizontal) == 1u && countOneBits(vertical) == 1u) {
+        // A bend: two short stubs and a quarter disc about the inner corner.
+        let way = vec2<f32>(select(1.0, -1.0, horizontal == LEFT), select(1.0, -1.0, vertical == TOP));
+        let t = q * way;    // now positive towards both open sides
+        if (t.x > PIPE) { shape = add_part(shape, a.y - PIPE, a.y / PIPE); }
+        if (t.y > PIPE) { shape = add_part(shape, a.x - PIPE, a.x / PIPE); }
+        if (t.x <= PIPE && t.y <= PIPE) {
+            let r = length(t - vec2<f32>(PIPE));
+            shape = add_part(shape, r - 2.0 * PIPE, min(abs(r - PIPE) / PIPE, 1.0));
+        }
+    } else {
+        if (horizontal != 0u) {
+            let lo = select(0.0, -1.0, (open & LEFT) != 0u);
+            let hi = select(0.0, 1.0, (open & RIGHT) != 0u);
+            let d = max(max(lo - q.x, q.x - hi), a.y - PIPE);
+            shape = add_part(shape, d, a.y / PIPE);
+        }
+        if (vertical != 0u) {
+            let lo = select(0.0, -1.0, (open & TOP) != 0u);
+            let hi = select(0.0, 1.0, (open & BOTTOM) != 0u);
+            let d = max(max(lo - q.y, q.y - hi), a.x - PIPE);
+            shape = add_part(shape, d, a.x / PIPE);
+        }
+    }
+
+    let dead_end = countOneBits(open) == 1u;
+    if ((open & LEFT) != 0u) { shape = add_collars(shape, -q.x, a.y, dead_end); }
+    if ((open & RIGHT) != 0u) { shape = add_collars(shape, q.x, a.y, dead_end); }
+    if ((open & TOP) != 0u) { shape = add_collars(shape, -q.y, a.x, dead_end); }
+    if ((open & BOTTOM) != 0u) { shape = add_collars(shape, q.y, a.x, dead_end); }
+    return shape;
+}
+
+// ---- Solver state ----
+
+fn inside(c: vec2<i32>) -> bool {
+    return all(c >= vec2<i32>(0)) && all(c < vec2<i32>(textureDimensions(cells)));
+}
+
+fn is_head(c: vec2<i32>) -> bool {
+    return view.head.z > 0.0 && all(c == vec2<i32>(view.head.xy));
+}
+
+// The solver's head fills its cell from the side it entered.
+fn head_covers(f: vec2<f32>) -> bool {
+    var along = f.x;
+    switch u32(view.head.z) {
+        case 2u: { along = 1.0 - f.x; }
+        case 3u: { along = f.y; }
+        case 4u: { along = 1.0 - f.y; }
+        default: {}
+    }
+    return along <= view.head.w;
+}
+
+fn state_colour(state: u32, unvisited: vec3<f32>) -> vec3<f32> {
     switch state {
-        case 1u: { return view.visited_colour; }
-        case 2u: { return view.dead_colour; }
-        case 3u: { return view.path_colour; }
-        default: { return view.floor_colour; }
+        case 1u: { return view.visited.rgb; }
+        case 2u: { return view.dead.rgb; }
+        case 3u: { return view.path.rgb; }
+        default: { return unvisited; }
     }
 }
 
+// Passage colour for styles with a floor: an open side takes the solver colour
+// only if the neighbour was reached too.
+fn floor_colour_at(c: vec2<i32>, q: vec2<f32>, open: u32, state: u32, half_width: f32) -> vec3<f32> {
+    let a = abs(q);
+    var colour_state = state;
+    if (max(a.x, a.y) > half_width) {
+        var side = vec2<i32>(0, i32(sign(q.y)));
+        var bit = select(BOTTOM, TOP, q.y < 0.0);
+        if (a.x > a.y) {
+            side = vec2<i32>(i32(sign(q.x)), 0);
+            bit = select(RIGHT, LEFT, q.x < 0.0);
+        }
+        let n = c + side;
+        if ((open & bit) != 0u && (!inside(n) || ((textureLoad(cells, n, 0).r >> 4u) == 0u && !is_head(n)))) {
+            colour_state = 0u;
+        }
+    }
+    return state_colour(colour_state, view.floor_colour.rgb);
+}
+
+// ---- Camera and shading ----
+
 @fragment
 fn fs(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
-    let size = vec2<i32>(textureDimensions(cells));
     let p = (pos.xy - view.origin) / view.cell_px;
     let c = vec2<i32>(floor(p));
-    if (any(c < vec2<i32>(0)) || any(c >= size)) {
+    if (!inside(c)) {
         return vec4<f32>(0.0, 0.0, 0.0, 1.0);
     }
     let value = textureLoad(cells, c, 0).r;
+    let open = value & 15u;
     let f = fract(p);
-    let state = value >> 4u;
-
-    // Which third of the cell is this pixel in: -1, 0 or 1 on each axis.
-    let side = vec2<i32>(step(vec2<f32>(1.0 - view.wall), f)) - vec2<i32>(step(f, vec2<f32>(view.wall)));
-
-    if (side.x == 0 && side.y == 0) {
-        return state_colour(state);
-    }
-    if (side.x != 0 && side.y != 0) {
-        return view.wall_colour;
+    let q = f - 0.5;
+    var state = value >> 4u;
+    if (is_head(c) && head_covers(f)) {
+        state = 1u;
     }
 
-    var bit = 0u;
-    if (side.x < 0) { bit = 1u; } else if (side.x > 0) { bit = 2u; }
-    else if (side.y < 0) { bit = 4u; } else { bit = 8u; }
-    if ((value & bit) == 0u) {
-        return view.wall_colour;
+    var colour: vec3<f32>;
+    switch u32(view.style.x) {
+        case PIPES: {
+            let shape = pipe_shape(q, open);
+            colour = state_colour(state, view.idle.rgb) * (1.0 - shape.across) * cover(shape.d);
+        }
+        case NEON: {
+            let shape = neon_shape(q, open);
+            // Unvisited tubes are unlit.
+            let lit = state_colour(state, view.idle.rgb * 0.45);
+            let core = cover(shape.d - max(0.07, 0.75 / view.cell_px));
+            let glow = pow(1.0 - shape.across, 2.5);
+            let hot = mix(lit, vec3<f32>(1.0), select(0.15, 0.55, state == 1u || state == 3u));
+            colour = mix(lit * glow * 0.6, hot, core);
+        }
+        case CAVES: {
+            let shape = cave_shape(q, open);
+            let ground = floor_colour_at(c, q, open, state, CAVE);
+            // Darker towards the rock, to give the floor some depth.
+            let shaded = ground * (1.0 - 0.3 * smoothstep(0.65, 1.0, shape.across));
+            colour = mix(view.wall.rgb, shaded, cover(shape.d));
+        }
+        default: {
+            let half_width = 0.5 - view.inset;
+            let shape = square_shape(q, open, half_width);
+            let ground = floor_colour_at(c, q, open, state, half_width);
+            colour = mix(view.wall.rgb, ground, cover(shape.d));
+        }
     }
-
-    // An open side takes the solver colour only if the neighbour was reached too.
-    let n = c + side;
-    if (any(n < vec2<i32>(0)) || any(n >= size) || (textureLoad(cells, n, 0).r >> 4u) == 0u) {
-        return view.floor_colour;
-    }
-    return state_colour(state);
+    return vec4<f32>(colour, 1.0);
 }

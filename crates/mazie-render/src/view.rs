@@ -1,8 +1,30 @@
 //! The maze on the GPU: one texel per cell.
 
-use mazie_core::{Event, Maze, Rng};
+use crate::{Recipe, Style};
+use mazie_core::{Event, Maze};
 
-const UNIFORM_BYTES: u64 = 96;
+const UNIFORM_FLOATS: usize = 36;
+
+/// What part of the maze is on screen.
+#[derive(Clone, Copy, Debug)]
+pub struct Camera {
+    /// The point of the maze at the middle of the screen, in cells.
+    pub centre: [f32; 2],
+    /// Pixels per cell.
+    pub cell_px: f32,
+    /// Keep cell edges on whole pixels: sharper, but not for moving views.
+    pub snap: bool,
+}
+
+impl Camera {
+    /// The whole maze, centred.
+    pub fn whole(maze: (usize, usize), screen: (u32, u32)) -> Camera {
+        let fit = (screen.0 as f32 / maze.0 as f32).min(screen.1 as f32 / maze.1 as f32);
+        // Whole pixels per cell keeps walls even; smaller than that, just fit.
+        let cell_px = if fit >= 1.0 { fit.floor() } else { fit };
+        Camera { centre: [maze.0 as f32 * 0.5, maze.1 as f32 * 0.5], cell_px, snap: true }
+    }
+}
 
 pub struct MazeView {
     pipeline: wgpu::RenderPipeline,
@@ -15,12 +37,13 @@ pub struct MazeView {
     texels: Vec<u8>,
     /// Rows changed since the last upload.
     dirty: Option<(usize, usize)>,
-    colours: [[f32; 4]; 5],
-    wall: f32,
+    recipe: Recipe,
+    /// Cell x, cell y, side entered (0 for none), progress.
+    head: [f32; 4],
 }
 
 impl MazeView {
-    pub fn new(device: &wgpu::Device, format: wgpu::TextureFormat, maze: &Maze, seed: u64) -> Self {
+    pub fn new(device: &wgpu::Device, format: wgpu::TextureFormat, maze: &Maze, recipe: &Recipe) -> Self {
         let shader = device.create_shader_module(wgpu::include_wgsl!("maze.wgsl"));
         let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("maze"),
@@ -45,7 +68,7 @@ impl MazeView {
         });
         let uniform = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("view"),
-            size: UNIFORM_BYTES,
+            size: (UNIFORM_FLOATS * 4) as u64,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -60,10 +83,10 @@ impl MazeView {
             height: maze.height,
             texels: Vec::new(),
             dirty: None,
-            colours: [[0.0; 4]; 5],
-            wall: 0.2,
+            recipe: *recipe,
+            head: [0.0; 4],
         };
-        view.reset(maze, seed);
+        view.reset(maze, recipe);
         view
     }
 
@@ -103,28 +126,19 @@ impl MazeView {
         (texture, bind_group)
     }
 
-    /// Show a different maze, with fresh colours.
-    pub fn set_maze(&mut self, device: &wgpu::Device, maze: &Maze, seed: u64) {
+    /// Show a different maze.
+    pub fn set_maze(&mut self, device: &wgpu::Device, maze: &Maze, recipe: &Recipe) {
         if (maze.width, maze.height) != (self.width, self.height) {
             (self.texture, self.bind_group) =
                 Self::cell_texture(device, &self.pipeline, &self.uniform, maze);
             (self.width, self.height) = (maze.width, maze.height);
         }
-        self.reset(maze, seed);
+        self.reset(maze, recipe);
     }
 
-    fn reset(&mut self, maze: &Maze, seed: u64) {
-        let mut rng = Rng::new(seed ^ 0xC0105);
-        let mut colour = |scale: f32| {
-            let mut c = [0.0, 0.0, 0.0, 1.0];
-            for v in &mut c[..3] {
-                *v = (0.15 + 0.85 * rng.unit()) * scale;
-            }
-            c
-        };
-        // wall, floor, visited, dead end, path
-        self.colours = [colour(0.8), colour(0.12), colour(0.8), colour(0.45), colour(1.0)];
-        self.wall = 0.15 + 0.15 * rng.unit();
+    fn reset(&mut self, maze: &Maze, recipe: &Recipe) {
+        self.recipe = *recipe;
+        self.head = [0.0; 4];
         self.texels.clone_from(&maze.cells);
         self.dirty = Some((0, self.height - 1));
     }
@@ -143,13 +157,36 @@ impl MazeView {
         });
     }
 
-    /// Send changed rows and draw into `target`, with the whole maze centred.
+    /// The cell the solver is part way into, and how far (0 to 1).
+    pub fn set_head(&mut self, head: Option<(usize, f32)>) {
+        self.head = [0.0; 4];
+        let Some((cell, progress)) = head else { return };
+        let (x, y) = (cell % self.width, cell / self.width);
+        // Entered from the open side already reached; the entrance, from outside.
+        let sides = [
+            (1u8, (x > 0).then(|| cell - 1)),
+            (2, (x + 1 < self.width).then(|| cell + 1)),
+            (4, (y > 0).then(|| cell - self.width)),
+            (8, (y + 1 < self.height).then(|| cell + self.width)),
+        ];
+        let open = |bit: u8| self.texels[cell] & bit != 0;
+        let from = sides
+            .iter()
+            .position(|&(bit, n)| open(bit) && n.is_some_and(|n| self.texels[n] >> 4 != 0))
+            .or_else(|| sides.iter().position(|&(bit, n)| open(bit) && n.is_none()));
+        if let Some(side) = from {
+            self.head = [x as f32, y as f32, side as f32 + 1.0, progress];
+        }
+    }
+
+    /// Send changed rows and draw into `target`.
     pub fn draw(
         &mut self,
         queue: &wgpu::Queue,
         encoder: &mut wgpu::CommandEncoder,
         target: &wgpu::TextureView,
         screen: (u32, u32),
+        camera: Camera,
     ) {
         if let Some((lo, hi)) = self.dirty.take() {
             queue.write_texture(
@@ -173,18 +210,7 @@ impl MazeView {
             );
         }
 
-        let (sw, sh) = (screen.0 as f32, screen.1 as f32);
-        let fit = (sw / self.width as f32).min(sh / self.height as f32);
-        // Whole pixels per cell keeps walls even; smaller than that, just fit.
-        let cell_px = if fit >= 1.0 { fit.floor() } else { fit };
-        let mut data = [0.0f32; UNIFORM_BYTES as usize / 4];
-        data[0] = ((sw - cell_px * self.width as f32) * 0.5).floor();
-        data[1] = ((sh - cell_px * self.height as f32) * 0.5).floor();
-        data[2] = cell_px;
-        data[3] = self.wall;
-        for (i, c) in self.colours.iter().enumerate() {
-            data[4 + i * 4..8 + i * 4].copy_from_slice(c);
-        }
+        let data = self.uniforms(screen, camera);
         let bytes: Vec<u8> = data.iter().flat_map(|v| v.to_ne_bytes()).collect();
         queue.write_buffer(&self.uniform, 0, &bytes);
 
@@ -204,5 +230,40 @@ impl MazeView {
         pass.set_pipeline(&self.pipeline);
         pass.set_bind_group(0, &self.bind_group, &[]);
         pass.draw(0..3, 0..1);
+    }
+
+    /// Laid out as `View` in the shader.
+    fn uniforms(&self, screen: (u32, u32), camera: Camera) -> [f32; UNIFORM_FLOATS] {
+        let cell_px = camera.cell_px;
+        let mut origin = [
+            screen.0 as f32 * 0.5 - camera.centre[0] * cell_px,
+            screen.1 as f32 * 0.5 - camera.centre[1] * cell_px,
+        ];
+        if camera.snap {
+            origin = origin.map(f32::floor);
+        }
+        let thickness = match self.recipe.style {
+            Style::Lines => 0.06,
+            _ => self.recipe.wall,
+        };
+        // At least a pixel on each side of a wall, and on the grid when snapping.
+        let mut inset_px = (thickness * cell_px).max(1.0);
+        if camera.snap {
+            inset_px = inset_px.floor();
+        }
+
+        let mut data = [0.0f32; UNIFORM_FLOATS];
+        data[0..2].copy_from_slice(&origin);
+        data[2] = cell_px;
+        data[3] = (inset_px / cell_px).min(0.4);
+        data[4] = self.recipe.style as u32 as f32;
+        data[8..12].copy_from_slice(&self.head);
+        let p = self.recipe.palette;
+        let colours = [p.wall, p.floor, p.visited, p.dead, p.path, p.tube_idle()];
+        for (i, colour) in colours.iter().enumerate() {
+            let [r, g, b] = colour.map(|v| v as f32 / 255.0);
+            data[12 + i * 4..16 + i * 4].copy_from_slice(&[r, g, b, 1.0]);
+        }
+        data
     }
 }

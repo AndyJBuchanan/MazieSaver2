@@ -109,9 +109,10 @@ final class MazieSaver2View: ScreenSaverView
         metalLayer.frame = bounds
         metalLayer.contentsScale = scale
         metalLayer.drawableSize = size
-        let cell = UInt32(max(2, (isPreview ? 2 : 3) * scale))
+        // Smaller cells in the little preview.
+        let cellScale = Float(isPreview ? scale * 2 / 3 : scale)
         engine = mazie_new(Unmanaged.passUnretained(metalLayer).toOpaque(),
-                           UInt32(size.width), UInt32(size.height), cell,
+                           UInt32(size.width), UInt32(size.height), cellScale,
                            UInt64.random(in: .min ... .max))
         failed = engine == nil
         log.notice("start \(Int(size.width), privacy: .public)x\(Int(size.height), privacy: .public), failed \(self.failed, privacy: .public)")

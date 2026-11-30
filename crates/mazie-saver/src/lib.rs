@@ -2,7 +2,7 @@
 
 #![cfg(target_os = "macos")]
 
-use mazie_render::{Show, request_device, surface_config, wgpu};
+use mazie_render::{Choices, Screen, Show, request_device, surface_config, wgpu};
 use std::ffi::c_void;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
@@ -15,7 +15,7 @@ pub struct Saver {
 }
 
 impl Saver {
-    unsafe fn new(layer: *mut c_void, width: u32, height: u32, cell: u32, seed: u64) -> Result<Saver, String> {
+    unsafe fn new(layer: *mut c_void, width: u32, height: u32, scale: f32, seed: u64) -> Result<Saver, String> {
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
         // SAFETY: the caller keeps the layer alive until mazie_free.
         let surface = unsafe {
@@ -25,14 +25,8 @@ impl Saver {
         let (adapter, device, queue) = request_device(&instance, Some(&surface))?;
         let config = surface_config(&surface, &adapter, width, height, true)?;
         surface.configure(&device, &config);
-        let cell = cell.max(1);
-        let show = Show::new(
-            &device,
-            config.format,
-            (config.width / cell) as usize,
-            (config.height / cell) as usize,
-            seed,
-        );
+        let screen = Screen { width: config.width, height: config.height, scale: scale.max(0.5) };
+        let show = Show::new(&device, config.format, screen, Choices::default(), seed);
         Ok(Saver { surface, config, device, queue, show })
     }
 
@@ -50,21 +44,21 @@ impl Saver {
         let target = texture.texture.create_view(&Default::default());
         let mut encoder = self.device.create_command_encoder(&Default::default());
         let screen = (self.config.width, self.config.height);
-        self.show.view.draw(&self.queue, &mut encoder, &target, screen);
+        self.show.draw(&self.queue, &mut encoder, &target, screen);
         self.queue.submit([encoder.finish()]);
         self.queue.present(texture);
         true
     }
 }
 
-/// Returns null on failure.
+/// `scale` is pixels per point; cell sizes follow it. Returns null on failure.
 ///
 /// # Safety
 /// `layer` must be a CAMetalLayer that outlives the returned value.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn mazie_new(layer: *mut c_void, width: u32, height: u32, cell: u32, seed: u64) -> *mut Saver {
+pub unsafe extern "C" fn mazie_new(layer: *mut c_void, width: u32, height: u32, scale: f32, seed: u64) -> *mut Saver {
     // A panic must never unwind into the screensaver host.
-    let made = catch_unwind(|| unsafe { Saver::new(layer, width, height, cell, seed) });
+    let made = catch_unwind(|| unsafe { Saver::new(layer, width, height, scale, seed) });
     match made {
         Ok(Ok(saver)) => Box::into_raw(Box::new(saver)),
         Ok(Err(e)) => {
