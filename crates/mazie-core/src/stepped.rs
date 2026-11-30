@@ -259,6 +259,7 @@ mod tests {
             }
         }
         assert_eq!(count, made.cells.len(), "not every cell reached");
+        assert_eq!(made.farthest(), *truth.iter().max().unwrap());
         assert_eq!(builder.maze().cells, made.cells, "{width}x{height} seed {seed}");
         assert_eq!(replay.cells, made.cells, "links do not rebuild the maze");
         assert_eq!(builder.maze().stragglers, made.stragglers);

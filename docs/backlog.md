@@ -23,8 +23,8 @@ Wishes from Andy, not yet built. [The plan](plan.md) gives their order.
 - [ ] Fancy 3D versions.
 - [ ] More 2D styles, including the web version's gradient pipes
       ([how they were drawn](web-version.md)).
-- [ ] Animated generation, 2D and 3D, as the Unity demo had. 2D is in; distance
-      shading is still to come.
+- [ ] Animated generation, 2D and 3D, as the Unity demo had. 2D is in, with
+      distance shading; 3D is to come.
 - [ ] More solvers (dead-end filling, flood fill, wall follower, A*).
 
 ## Platforms

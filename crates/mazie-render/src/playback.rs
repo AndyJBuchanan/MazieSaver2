@@ -54,22 +54,25 @@ impl Phase {
     }
 }
 
-/// What the renderer draws: one byte per cell, and the solver's head.
+/// What the renderer draws: two bytes per cell, and the solver's head.
 pub(crate) struct Cells {
     pub width: usize,
     pub height: usize,
-    pub texels: Vec<u8>,
+    /// Open sides and marks, then the distance shade given by the build.
+    pub texels: Vec<[u8; 2]>,
     /// Cell x, cell y, side entered (0 for none), progress.
     pub head: [f32; 4],
     /// Rows changed since the last upload.
     dirty: Option<(usize, usize)>,
+    /// The distance that gets the far build colour.
+    farthest: u32,
 }
 
 impl Cells {
     fn new(maze: &Maze) -> Cells {
         let (width, height) = (maze.width, maze.height);
-        let texels = maze.cells.clone();
-        Cells { width, height, texels, head: [0.0; 4], dirty: Some((0, height - 1)) }
+        let texels = maze.cells.iter().map(|&c| [c, 0]).collect();
+        Cells { width, height, texels, head: [0.0; 4], dirty: Some((0, height - 1)), farthest: 1 }
     }
 
     pub fn take_dirty(&mut self) -> Option<(usize, usize)> {
@@ -77,7 +80,7 @@ impl Cells {
     }
 
     fn change(&mut self, cell: usize, clear: u8, set: u8) {
-        self.texels[cell] = (self.texels[cell] & !clear) | set;
+        self.texels[cell][0] = (self.texels[cell][0] & !clear) | set;
         let row = cell / self.width;
         self.dirty = Some(match self.dirty {
             Some((lo, hi)) => (lo.min(row), hi.max(row)),
@@ -98,13 +101,18 @@ impl Cells {
                 self.change(cell, 0, dir);
                 self.change(other, 0, back);
             }
-            Build::Reach { cell, .. } => self.change(cell as usize, 0, REACHED),
+            Build::Reach { cell, distance } => {
+                let shade = (distance as u64 * 255 / self.farthest as u64).min(255);
+                self.texels[cell as usize][1] = shade as u8;
+                self.change(cell as usize, 0, REACHED);
+            }
         }
     }
 
     /// Take the build's marks off these rows.
     fn clear_rows(&mut self, rows: std::ops::Range<usize>) {
         for cell in rows.start * self.width..rows.end * self.width {
+            self.texels[cell][1] = 0;
             self.change(cell, REACHED, 0);
         }
     }
@@ -130,10 +138,10 @@ impl Cells {
             (TOP, (y > 0).then(|| cell - self.width)),
             (BOTTOM, (y + 1 < self.height).then(|| cell + self.width)),
         ];
-        let open = |bit: u8| self.texels[cell] & bit != 0;
+        let open = |bit: u8| self.texels[cell][0] & bit != 0;
         let from = sides
             .iter()
-            .position(|&(bit, n)| open(bit) && n.is_some_and(|n| self.texels[n] & STATE != 0))
+            .position(|&(bit, n)| open(bit) && n.is_some_and(|n| self.texels[n][0] & STATE != 0))
             .or_else(|| sides.iter().position(|&(bit, n)| open(bit) && n.is_none()));
         if let Some(side) = from {
             self.head = [x as f32, y as f32, side as f32 + 1.0, progress];
@@ -160,7 +168,10 @@ impl Playback {
     /// Give a `builder`, for the same maze, to show it being built.
     pub fn new(recipe: Recipe, maze: &Maze, events: Vec<Event>, builder: Option<Builder>) -> Playback {
         let route = events.partition_point(|e| !matches!(e, Event::Path(_)));
-        let cells = Cells::new(builder.as_ref().map_or(maze, Builder::maze));
+        let mut cells = Cells::new(builder.as_ref().map_or(maze, Builder::maze));
+        if builder.is_some() {
+            cells.farthest = maze.farthest().max(1);
+        }
         let first = if builder.is_some() { Phase::Start } else { Phase::Solve };
         let mut playback =
             Playback { recipe, cells, events, route, builder, phase: first, time: 0.0, done: 0 };
@@ -311,7 +322,7 @@ mod tests {
     }
 
     /// The finished maze with the answer marked, however it was shown.
-    fn solved(maze: &Maze) -> Vec<u8> {
+    fn solved(maze: &Maze) -> Vec<[u8; 2]> {
         let mut cells = Cells::new(maze);
         for event in maze.solve_depth_first() {
             cells.solve(event);
@@ -323,7 +334,7 @@ mod tests {
     fn built_round_plays_every_phase() {
         for layout in Layout::ALL {
             let (maze, mut playback) = round(true, true, layout, 5);
-            let open = playback.cells.texels.iter().filter(|&&c| c != 0).count();
+            let open = playback.cells.texels.iter().filter(|&&c| c != [0, 0]).count();
             assert_eq!(open, 2, "only the openings to start with");
             let mut phases = Vec::new();
             play(&mut playback, |p| {
@@ -332,12 +343,19 @@ mod tests {
                 match p.phase {
                     // Built: the finished maze, every cell reached.
                     Phase::Pause => {
-                        assert!(texels.iter().zip(&maze.cells).all(|(&t, &m)| t == m | REACHED));
+                        assert!(texels.iter().zip(&maze.cells).all(|(&t, &m)| t[0] == m | REACHED));
+                        // Shaded from the entrance to the farthest cell.
+                        assert_eq!(texels[maze.entrance][1], 0);
+                        assert_eq!(texels.iter().map(|t| t[1]).max(), Some(255));
+                        for (cell, t) in texels.iter().enumerate() {
+                            let near = maze.open_neighbours(cell).any(|n| texels[n][1] <= t[1]);
+                            assert!(near || cell == maze.entrance, "shade jumps at {cell}");
+                        }
                     }
                     // Cleared: no marks left.
-                    Phase::Solve => assert_eq!(texels, &maze.cells),
+                    Phase::Solve => assert_eq!(texels, &Cells::new(&maze).texels),
                     // Solved, but the route not yet traced.
-                    Phase::Trace => assert!(texels.iter().all(|&t| (t & STATE) >> 4 != 3)),
+                    Phase::Trace => assert!(texels.iter().all(|t| (t[0] & STATE) >> 4 != 3)),
                     _ => {}
                 }
             });
@@ -350,7 +368,7 @@ mod tests {
     #[test]
     fn instant_build_starts_at_the_solve() {
         let (maze, mut playback) = round(false, true, Layout::Current, 5);
-        assert_eq!(playback.cells.texels, maze.cells);
+        assert_eq!(playback.cells.texels, Cells::new(&maze).texels);
         let mut phases = Vec::new();
         play(&mut playback, |p| phases.push(p.phase));
         assert_eq!(phases, [Phase::Solve, Phase::Trace, Phase::Hold]);

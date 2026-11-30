@@ -12,7 +12,7 @@ unsure.
 Works on macOS, as a window and as a screensaver. Each maze gets a random recipe:
 cell size (3 to 14 points; pipes 12 to 28), tile type (walls, lines, pipes, neon or caves),
 colours and one of two maze layouts. Half are shown being built, taking 4 to 20
-seconds. The depth-first solve is animated, taking 6 to 90 seconds with the
+seconds and shaded by distance from the entrance. The depth-first solve is animated, taking 6 to 90 seconds with the
 answer then traced back from the exit, or is shown already solved. See
 [the plan](docs/plan.md) and [the backlog](docs/backlog.md).
 
@@ -108,6 +108,8 @@ it with `notarytool` and a keychain profile; that profile has not been tried her
   (first version; not remeasured).
 - With playback phases, off-screen at 3840x2160: 0.7 to 2.2 ms per frame while
   solving or building, best and worst of three runs.
+- Distance shading doubled the bytes per cell and added about 0.1 ms or less a
+  frame in most cases (best of five runs each, before and after).
 - Full screen 2560x1600, pipes, 53x33 cells: a steady 60 frames a second through
   a built round and on to the next.
 - 1000x1000 maze: generated in 47 ms, solved in 8 ms.

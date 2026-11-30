@@ -69,8 +69,8 @@ To bring it back, in 2D first and 3D later:
   is stored. Instant generation is separate, for mazes not shown being built.
 - Playback runs the phases in order: build, clear, solve, trace, hold. Any
   animated phase can be skipped.
-- A second one-byte texture holds the distance shading. It also allows "colour
-  by distance" as a look.
+- Each cell also holds a distance shade. It could allow "colour by distance" as
+  a look.
 
 ## Web maze layout
 
@@ -106,14 +106,15 @@ Order:
 2. Step through generation in the core, with tests that it ends with the same
    maze as instant generation. **Done**; see below.
 3. Playback phases and the build choice. **Done**; see below.
-4. Closed cells and distance shading, tile type by tile type.
+4. Closed cells and distance shading, tile type by tile type. **Done**; see
+   below.
 5. Add the web layout to the mix. **Done**, ahead of steps 2 to 4.
 
 Decided:
 
 - Revisit the colour sets first, since building adds a colour to each. At the
-  same time, use every palette before repeating one. **Done**; the build colours
-  themselves are still to choose, with distance shading (step 4).
+  same time, use every palette before repeating one. **Done**; each now has build
+  colours too (step 4).
 - Pipes and neon start black, so the network grows out of nothing.
 - Building takes 4 to 20 seconds, by size.
 
@@ -180,11 +181,22 @@ Apple M5, release build, `--bench`:
 - The `Builder` is made on the background thread with the finished maze and its
   solution, so its look-ahead sweep does not pause drawing. A built maze is
   generated twice for this. The first maze at startup is made directly.
-- Bit 6 of a cell marks it as reached. Until step 4, reached cells are one flat
-  colour: the palette's dead-end colour on a floor, and its explored colour on
-  pipes and neon. The existing palette tests keep both apart from their
-  surroundings.
+- Bit 6 of a cell marks it as reached.
 - `solve_depth_first` now lists the route from the exit back.
+
+## Distance shading: as built (30 November 2026)
+
+- Closed cells needed nothing more: they look right as a grid, solid rock or
+  black.
+- Reached cells run from the palette's near build colour at the entrance to its
+  far colour at the farthest cell (`Maze::farthest`, worked out on the
+  background thread). Tests check every shade against walls, floor, unvisited
+  tubes and black, including 5000 generated sets.
+- In the lines type, the walls of reached cells take the floor's colour: thin
+  lines in the wall colour got lost.
+- Each cell is now two bytes in one texture (open sides and marks, then shade),
+  in place of the second texture first planned.
+- Not done: "colour by distance" as a look for solved mazes.
 
 ## Zoomed and scrolling view (round 3)
 

@@ -2,7 +2,7 @@
 
 use crate::{Recipe, Style, playback::Cells};
 
-const UNIFORM_FLOATS: usize = 36;
+const UNIFORM_FLOATS: usize = 44;
 
 /// What part of the maze is on screen.
 #[derive(Clone, Copy, Debug)]
@@ -87,7 +87,7 @@ impl MazeView {
             mip_level_count: 1,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::R8Uint,
+            format: wgpu::TextureFormat::Rg8Uint,
             usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
             view_formats: &[],
         });
@@ -135,10 +135,10 @@ impl MazeView {
                     origin: wgpu::Origin3d { x: 0, y: lo as u32, z: 0 },
                     aspect: wgpu::TextureAspect::All,
                 },
-                &cells.texels[lo * self.width..(hi + 1) * self.width],
+                cells.texels[lo * self.width..(hi + 1) * self.width].as_flattened(),
                 wgpu::TexelCopyBufferLayout {
                     offset: 0,
-                    bytes_per_row: Some(self.width as u32),
+                    bytes_per_row: Some(2 * self.width as u32),
                     rows_per_image: None,
                 },
                 wgpu::Extent3d {
@@ -198,7 +198,8 @@ impl MazeView {
         data[4] = self.recipe.style as u32 as f32;
         data[8..12].copy_from_slice(&head);
         let p = self.recipe.palette;
-        let colours = [p.wall, p.floor, p.visited, p.dead, p.path, p.tube_idle()];
+        let colours =
+            [p.wall, p.floor, p.visited, p.dead, p.path, p.tube_idle(), p.near, p.far];
         for (i, colour) in colours.iter().enumerate() {
             let [r, g, b] = colour.map(|v| v as f32 / 255.0);
             data[12 + i * 4..16 + i * 4].copy_from_slice(&[r, g, b, 1.0]);

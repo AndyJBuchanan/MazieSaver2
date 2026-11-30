@@ -18,11 +18,13 @@ struct View {
     dead: vec4<f32>,
     path: vec4<f32>,
     idle: vec4<f32>,        // unvisited pipes and neon lines
+    near: vec4<f32>,        // build colour at the entrance
+    far: vec4<f32>,         // and at the cell farthest from it
 }
 
 @group(0) @binding(0) var<uniform> view: View;
 // Bits 0-3: open left, right, top, bottom. Bits 4-5: solver state.
-// Bit 6: reached by the build.
+// Bit 6: reached by the build. The second channel is then its distance shade.
 @group(0) @binding(1) var cells: texture_2d<u32>;
 
 const LEFT: u32 = 1u;
@@ -215,19 +217,19 @@ fn state_colour(state: u32, unvisited: vec3<f32>) -> vec3<f32> {
     }
 }
 
-// A cell's colour before the solver gets to it. Until palettes have build
-// colours of their own, reached cells borrow a solver colour.
-fn unvisited_colour(reached: bool, built: vec4<f32>, plain: vec3<f32>) -> vec3<f32> {
-    if (reached) { return built.rgb; }
+// A cell's colour before the solver gets to it: reached cells are shaded by
+// their distance from the entrance.
+fn unvisited_colour(reached: bool, shade: f32, plain: vec3<f32>) -> vec3<f32> {
+    if (reached) { return mix(view.near.rgb, view.far.rgb, shade); }
     return plain;
 }
 
 // Passage colour for styles with a floor: an open side takes the cell's colour
 // only if the neighbour is marked too.
-fn floor_colour_at(c: vec2<i32>, q: vec2<f32>, open: u32, state: u32, reached: bool, half_width: f32) -> vec3<f32> {
+fn floor_colour_at(c: vec2<i32>, q: vec2<f32>, open: u32, state: u32, unvisited: vec3<f32>, half_width: f32) -> vec3<f32> {
     let a = abs(q);
     let ground = view.floor_colour.rgb;
-    var colour = state_colour(state, unvisited_colour(reached, view.dead, ground));
+    var colour = state_colour(state, unvisited);
     if (max(a.x, a.y) > half_width) {
         var side = vec2<i32>(0, i32(sign(q.y)));
         var bit = select(BOTTOM, TOP, q.y < 0.0);
@@ -252,12 +254,16 @@ fn fs(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
     if (!inside(c)) {
         return vec4<f32>(0.0, 0.0, 0.0, 1.0);
     }
-    let value = textureLoad(cells, c, 0).r;
+    let texel = textureLoad(cells, c, 0);
+    let value = texel.r;
     let open = value & 15u;
     let f = fract(p);
     let q = f - 0.5;
     var state = (value & STATE) >> 4u;
     let reached = (value & REACHED) != 0u;
+    let shade = f32(texel.g) / 255.0;
+    let floored = unvisited_colour(reached, shade, view.floor_colour.rgb);
+    let tube = unvisited_colour(reached, shade, view.idle.rgb);
     if (is_head(c) && head_covers(f)) {
         state = 1u;
     }
@@ -266,13 +272,14 @@ fn fs(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
     switch u32(view.style.x) {
         case PIPES: {
             let shape = pipe_shape(q, open);
-            let unvisited = unvisited_colour(reached, view.visited, view.idle.rgb);
-            colour = state_colour(state, unvisited) * (1.0 - shape.across) * cover(shape.d);
+            colour = state_colour(state, tube) * (1.0 - shape.across) * cover(shape.d);
         }
         case NEON: {
             let shape = neon_shape(q, open);
             // Tubes not yet visited or built are unlit.
-            let lit = state_colour(state, unvisited_colour(reached, view.visited, view.idle.rgb * 0.45));
+            var unlit = view.idle.rgb * 0.45;
+            if (reached) { unlit = tube; }
+            let lit = state_colour(state, unlit);
             let core = cover(shape.d - max(0.07, 0.75 / view.cell_px));
             let glow = pow(1.0 - shape.across, 2.5);
             let hot = mix(lit, vec3<f32>(1.0), select(0.15, 0.55, state == 1u || state == 3u));
@@ -280,7 +287,7 @@ fn fs(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
         }
         case CAVES: {
             let shape = cave_shape(q, open);
-            let ground = floor_colour_at(c, q, open, state, reached, CAVE);
+            let ground = floor_colour_at(c, q, open, state, floored, CAVE);
             // Darker towards the rock, to give the floor some depth.
             let shaded = ground * (1.0 - 0.3 * smoothstep(0.65, 1.0, shape.across));
             colour = mix(view.wall.rgb, shaded, cover(shape.d));
@@ -288,8 +295,12 @@ fn fs(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
         default: {
             let half_width = 0.5 - view.inset;
             let shape = square_shape(q, open, half_width);
-            let ground = floor_colour_at(c, q, open, state, reached, half_width);
-            colour = mix(view.wall.rgb, ground, cover(shape.d));
+            let ground = floor_colour_at(c, q, open, state, floored, half_width);
+            var wall = view.wall.rgb;
+            // Thin lines get lost on the bright build colours, so there they
+            // take the floor's colour.
+            if (u32(view.style.x) == LINES && reached) { wall = view.floor_colour.rgb; }
+            colour = mix(wall, ground, cover(shape.d));
         }
     }
     return vec4<f32>(colour, 1.0);

@@ -158,6 +158,26 @@ impl Maze {
         }
     }
 
+    /// Steps from the entrance to the cell farthest from it.
+    pub fn farthest(&self) -> u32 {
+        // A ring of cells at each distance. With no loops, not going back is
+        // enough to see each cell once.
+        let mut ring = vec![(self.entrance, self.entrance)];
+        let mut next = Vec::new();
+        let mut distance = 0;
+        loop {
+            for &(cell, from) in &ring {
+                next.extend(self.open_neighbours(cell).filter(|&n| n != from).map(|n| (n, cell)));
+            }
+            if next.is_empty() {
+                return distance;
+            }
+            distance += 1;
+            std::mem::swap(&mut ring, &mut next);
+            next.clear();
+        }
+    }
+
     /// Depth-first search from entrance to exit, recorded step by step.
     pub fn solve_depth_first(&self) -> Vec<Event> {
         let mut events = Vec::new();
