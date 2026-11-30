@@ -40,34 +40,54 @@ macro_rules! palette {
 }
 
 /// name, wall, floor, visited, dead end, path
-pub const PALETTES: [Palette; 12] = [
-    palette!("harbour", 0x4a7a96, 0x0f1e29, 0x7fc4c9, 0x2c5560, 0xf2b84b),
-    palette!("ember", 0x8c3b2a, 0x1a0e0c, 0xe0702f, 0x5a4a3c, 0xffe08a),
-    palette!("forest", 0x4f7a4a, 0x101a10, 0xa3c66a, 0x6e5526, 0xf6e7b0),
-    palette!("dusk", 0x6a5a99, 0x15111f, 0xd783a8, 0x5c3353, 0xffd59e),
+pub const PALETTES: [Palette; 11] = [
+    palette!("harbour", 0x4a7a96, 0x0f1e29, 0x7fc4c9, 0x2c5560, 0x86e67a),
+    palette!("ember", 0x8c3b2a, 0x1a0e0c, 0xd94f70, 0x5a4a3c, 0xffe4ec),
+    palette!("forest", 0x4f7a4a, 0x101a10, 0xa3c66a, 0x6e5526, 0xe4fff2),
+    palette!("dusk", 0x6a5a99, 0x15111f, 0xd783a8, 0x5c3353, 0x86e8fa),
     palette!("glacier", 0x8fb3cc, 0x101820, 0x4f8fd0, 0x34587c, 0xf4fbff),
-    palette!("desert", 0xb08a5a, 0x211910, 0xd9663f, 0x7d4a36, 0xf7e3a1),
     palette!("orchid", 0x9c4f96, 0x170d18, 0x55c2b0, 0x38736c, 0xffe3f1),
-    palette!("slate", 0x6f7885, 0x14171c, 0xb9c4d4, 0x4a5568, 0xff9f43),
-    palette!("citrus", 0x7a9a2f, 0x141a08, 0xf29f05, 0x91611a, 0xfff27a),
-    palette!("lagoon", 0x1f8a8a, 0x061a1c, 0xf2707a, 0x8c4a55, 0xffe9b3),
-    palette!("paper", 0x3b3630, 0xe9e2d0, 0x7fa7c2, 0xbdb39b, 0xc23b22),
-    palette!("blueprint", 0xdce8ff, 0x1c3f7a, 0x6f9ce8, 0x4a62b8, 0xffc857),
+    palette!("slate", 0x6f7885, 0x14171c, 0xb9c4d4, 0x4a5568, 0x4dd2ff),
+    palette!("citrus", 0x7a9a2f, 0x141a08, 0x2fb5a8, 0x2c6660, 0xf1fff6),
+    palette!("lagoon", 0x1f8a8a, 0x061a1c, 0xf2707a, 0x8c4a55, 0xeafcff),
+    palette!("paper", 0x3b3630, 0xe9e2d0, 0x7fa7c2, 0xbdb39b, 0x1f8a4c),
+    palette!("blueprint", 0xdce8ff, 0x1c3f7a, 0x6f9ce8, 0x4a62b8, 0xff86b0),
 ];
 
-/// A new set from one base hue. Lightness is fixed per role, which keeps the
-/// roles apart whatever hue comes up.
+/// Hues that look clean at high lightness, with how often to pick each:
+/// mint, aqua, sky, blue, violet, and pink only now and then.
+const SOLVER_HUES: [(f32, u8); 6] =
+    [(160.0, 4), (200.0, 4), (235.0, 4), (265.0, 4), (305.0, 4), (355.0, 1)];
+
+/// Pick from `SOLVER_HUES` by weight, among those allowed.
+fn pick_hue(rng: &mut Rng, allowed: impl Fn(usize) -> bool) -> usize {
+    let weight = |i: usize| if allowed(i) { SOLVER_HUES[i].1 as usize } else { 0 };
+    let mut left = rng.below((0..SOLVER_HUES.len()).map(weight).sum());
+    for i in 0..SOLVER_HUES.len() {
+        if left < weight(i) {
+            return i;
+        }
+        left -= weight(i);
+    }
+    unreachable!("the weights add up to the total")
+}
+
+/// A new set: walls and floor from one base hue, solver colours from a short list
+/// of good ones. Lightness is fixed per role, which keeps the roles apart.
 pub fn generated(rng: &mut Rng) -> Palette {
     let hue = rng.unit() * 360.0;
-    let swing = (60.0 + 60.0 * rng.unit()) * if rng.unit() < 0.5 { 1.0 } else { -1.0 };
-    let colour = |l: f32, c: f32, h: f32| from_oklch(l, c, h);
+    let first = pick_hue(rng, |_| true);
+    // The route's hue is at least two places round from the explored one.
+    let count = SOLVER_HUES.len();
+    let second = pick_hue(rng, |i| (2..=count - 2).contains(&((i + count - first) % count)));
+    let (explored, route) = (SOLVER_HUES[first].0, SOLVER_HUES[second].0);
     Palette {
         name: "generated",
-        wall: colour(0.56, 0.09, hue),
-        floor: colour(0.20, 0.03, hue),
-        visited: colour(0.74, 0.12, hue + swing),
-        dead: colour(0.43, 0.07, hue + swing),
-        path: colour(0.92, 0.13, hue + 180.0 + swing * 0.3),
+        wall: from_oklch(0.55, 0.07, hue),
+        floor: from_oklch(0.19, 0.025, hue),
+        visited: from_oklch(0.72, 0.12, explored),
+        dead: from_oklch(0.42, 0.07, explored),
+        path: from_oklch(0.93, 0.09, route),
     }
 }
 

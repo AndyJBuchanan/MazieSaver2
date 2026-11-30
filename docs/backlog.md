@@ -12,7 +12,8 @@ Wishes from Andy, not yet built. [The plan](plan.md) gives their order.
 ## Colour
 
 - [x] A way to pick "nice" colour sets, replacing fully random colours.
-- [ ] Revisit the colour sets: Andy does not like all the combinations.
+- [x] Revisit the colour sets. No orange, beige or dirty yellow for the solver;
+      generated sets use pink only now and then.
 
 ## Views and rendering
 

@@ -82,10 +82,13 @@ pub struct Recipe {
     /// Wall thickness as a fraction of a cell (walls style).
     pub wall: f32,
     pub animate_solve: bool,
+    /// One bit per hand-picked palette shown since the last full round.
+    used_palettes: u32,
 }
 
 impl Recipe {
-    /// Pick at random, avoiding the previous style and palette where free to.
+    /// Pick at random. Where free to, the style differs from the previous one,
+    /// and every hand-picked palette is shown before any comes round again.
     ///
     /// Each choice draws from its own stream, so a recipe can be replayed from
     /// its seed with the choices forced.
@@ -108,13 +111,30 @@ impl Recipe {
             Some(i) if i < PALETTES.len() => PALETTES[i],
             Some(_) => palette::generated(&mut generator),
             None if generate => palette::generated(&mut generator),
-            None => loop {
-                let p = PALETTES[rng.below(PALETTES.len())];
-                if previous.is_none_or(|q| q.palette.name != p.name) {
-                    break p;
+            None => {
+                let used = previous.map_or(0, |p| p.used_palettes);
+                let last = previous.map(|p| p.palette.name);
+                let mut fresh: Vec<&Palette> = PALETTES
+                    .iter()
+                    .enumerate()
+                    .filter(|(i, p)| used & (1 << i) == 0 && Some(p.name) != last)
+                    .map(|(_, p)| p)
+                    .collect();
+                // All shown: start again.
+                if fresh.is_empty() {
+                    fresh = PALETTES.iter().filter(|p| Some(p.name) != last).collect();
                 }
-            },
+                *fresh[rng.below(fresh.len())]
+            }
         };
+
+        let mut used_palettes = previous.map_or(0, |p| p.used_palettes);
+        if let Some(i) = PALETTES.iter().position(|p| p.name == palette.name) {
+            if used_palettes.count_ones() as usize == PALETTES.len() {
+                used_palettes = 0;
+            }
+            used_palettes |= 1 << i;
+        }
 
         let cell = choices.cell.unwrap_or_else(|| {
             let fits = screen.width.min(screen.height) as f32 / MIN_CELLS;
@@ -132,6 +152,7 @@ impl Recipe {
             palette,
             wall: 0.15 + 0.15 * stream(5).unit(),
             animate_solve: choices.animate_solve.unwrap_or_else(|| stream(6).unit() < 0.85),
+            used_palettes,
         }
     }
 
@@ -185,6 +206,25 @@ mod tests {
         }
         assert_eq!(seen, [true; 5]);
         assert!((500..1000).contains(&shown), "{shown}");
+    }
+
+    #[test]
+    fn every_palette_is_shown_before_any_repeats() {
+        let mut previous: Option<Recipe> = None;
+        let mut shown = Vec::new();
+        for seed in 0..2000 {
+            let r = Recipe::pick(seed, SCREEN, Choices::default(), previous.as_ref());
+            if r.palette.name != "generated" {
+                shown.push(r.palette.name);
+            }
+            previous = Some(r);
+        }
+        for round in shown.chunks_exact(PALETTES.len()) {
+            let mut names = round.to_vec();
+            names.sort();
+            names.dedup();
+            assert_eq!(names.len(), PALETTES.len(), "{round:?}");
+        }
     }
 
     #[test]
