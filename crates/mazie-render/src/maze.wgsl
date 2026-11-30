@@ -10,7 +10,8 @@ struct View {
     origin: vec2<f32>,      // screen position of the maze's top left, in pixels
     cell_px: f32,           // pixels per cell; need not be a whole number
     inset: f32,             // half a wall's thickness, in cells (walls, lines)
-    style: vec4<f32>,       // x: tile type, y: the head's solver state
+    style: vec4<f32>,       // x: tile type, y: the head's solver state,
+                            // z: side the head makes for (0 none)
     head: vec4<f32>,        // cell x, cell y, side entered (0 none), progress
     wall: vec4<f32>,
     floor_colour: vec4<f32>,
@@ -196,10 +197,23 @@ fn is_head(c: vec2<i32>) -> bool {
     return view.head.z > 0.0 && all(c == vec2<i32>(view.head.xy));
 }
 
-// The solver's head fills its cell from the side it entered.
+// The solver's head fills its cell from the side it entered. Sides are numbered
+// left, right, top, bottom from 1.
 fn head_covers(f: vec2<f32>) -> bool {
+    let entry = u32(view.head.z);
+    let leave = u32(view.style.z);
+    // Turning a corner: the front pivots about the inside corner, from the edge
+    // entered round to the edge it makes for.
+    if (leave != 0u && (entry <= 2u) != (leave <= 2u)) {
+        let across = select(leave, entry, entry <= 2u);
+        let down = select(entry, leave, entry <= 2u);
+        let corner = vec2<f32>(select(0.0, 1.0, across == 2u), select(0.0, 1.0, down == 4u));
+        let d = abs(f - corner);
+        let turned = select(atan2(d.y, d.x), atan2(d.x, d.y), entry <= 2u);
+        return turned / 1.5707963 <= view.head.w;
+    }
     var along = f.x;
-    switch u32(view.head.z) {
+    switch entry {
         case 2u: { along = 1.0 - f.x; }
         case 3u: { along = f.y; }
         case 4u: { along = 1.0 - f.y; }
@@ -225,7 +239,7 @@ fn unvisited_colour(reached: bool, shade: f32, plain: vec3<f32>) -> vec3<f32> {
 }
 
 // Passage colour for styles with a floor: an open side takes the cell's colour
-// only if the neighbour is marked too.
+// only if the neighbour is marked too, or the head is making for it.
 fn floor_colour_at(c: vec2<i32>, q: vec2<f32>, open: u32, state: u32, unvisited: vec3<f32>, half_width: f32) -> vec3<f32> {
     let a = abs(q);
     let ground = view.floor_colour.rgb;
@@ -238,7 +252,9 @@ fn floor_colour_at(c: vec2<i32>, q: vec2<f32>, open: u32, state: u32, unvisited:
             bit = select(RIGHT, LEFT, q.x < 0.0);
         }
         let n = c + side;
-        if ((open & bit) != 0u && (!inside(n) || ((textureLoad(cells, n, 0).r & MARKS) == 0u && !is_head(n)))) {
+        let to = u32(view.style.z);
+        let ahead = is_head(c) && to != 0u && bit == 1u << (to - 1u);
+        if ((open & bit) != 0u && (!inside(n) || (!ahead && (textureLoad(cells, n, 0).r & MARKS) == 0u && !is_head(n)))) {
             colour = ground;
         }
     }

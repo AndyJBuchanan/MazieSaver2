@@ -198,6 +198,7 @@ impl MazeView {
         data[4] = self.recipe.style as u32 as f32;
         data[8..12].copy_from_slice(&cells.head);
         data[5] = cells.head_state as f32;
+        data[6] = cells.head_exit as f32;
         let p = self.recipe.palette;
         let colours =
             [p.wall, p.floor, p.visited, p.dead, p.path, p.tube_idle(), p.near, p.far];

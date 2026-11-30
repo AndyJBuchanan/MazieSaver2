@@ -44,8 +44,8 @@ The zoomed view is planned to be the main 3D view, so:
    that distance. 3D can raise it into walls or tubes. Shape, colouring and
    camera stay separate.
 4. **Detail depends on cell size on screen**, never on maze size.
-5. **The solver's head can be part way into a cell** (cell, side entered,
-   progress), so that movement is smooth when zoomed in.
+5. **The solver's head can be part way into a cell** (cell, side entered, side
+   it makes for, progress), so that movement is smooth when zoomed in.
 6. Draw cost stays tied to screen pixels, not maze size.
 7. Surface textures come later, so a shape function should also be able to give
    coordinates on its surface (along and across a pipe, up a wall).
@@ -214,7 +214,7 @@ Order, with a watch after each:
 
 1. Route-only solve in both views, and the camera following it. **Done**; see
    below, watched and accepted for now.
-2. A head that turns corners; it now wipes straight across a cell.
+2. A head that turns corners. **Done**; see below, watched and accepted.
 3. Following every step, speeding up and pulling back in long backtracks.
 4. Add the followed view to the mix, picked by maze size; agree how often.
 
@@ -231,6 +231,19 @@ Order, with a watch after each:
   way from the head, which rounds off turns without lag, and eases to a stop at
   the maze's edges.
 - `--view follow` forces it, always with the route-only solve for now.
+
+### Step 2: as built (30 November 2026)
+
+- In a bend the head's front pivots about the inside corner, from the edge
+  entered to the edge left by. It covers the whole cell, side arms included.
+  Straight on, and into a dead end, it wipes straight across as before.
+- Route only turns towards the next route cell, or the opening at the exit.
+  Every step turns towards the next cell visited, if the next event is a visit.
+- In walls, lines and caves the head now fills the passage up to the cell it is
+  making for.
+- The camera is unchanged.
+- Tests do not load the shader, so a mistake in it only shows on drawing
+  (`--shot`, `--bench` or the window).
 
 ## 3D (round 4)
 

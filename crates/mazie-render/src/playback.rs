@@ -78,6 +78,9 @@ pub(crate) struct Cells {
     pub texels: Vec<[u8; 2]>,
     /// Cell x, cell y, side entered (0 for none), progress.
     pub head: [f32; 4],
+    /// The side the head is making for, numbered as the side entered (0 for
+    /// none: a dead end).
+    pub head_exit: u8,
     /// The solver state the head fills its cell with.
     pub head_state: u8,
     /// Rows changed since the last upload.
@@ -95,6 +98,7 @@ impl Cells {
             height,
             texels,
             head: [0.0; 4],
+            head_exit: 0,
             head_state: 1,
             dirty: Some((0, height - 1)),
             farthest: 1,
@@ -152,10 +156,12 @@ impl Cells {
         self.change(cell as usize, STATE, state << 4);
     }
 
-    /// The cell the solver is part way into, and how far (0 to 1).
-    fn set_head(&mut self, head: Option<(usize, f32)>) {
+    /// The cell the solver is part way into, how far (0 to 1), and the cell it
+    /// goes to next. With no next cell it makes for an opening, if there is one.
+    fn set_head(&mut self, head: Option<(usize, f32, Option<usize>)>) {
         self.head = [0.0; 4];
-        let Some((cell, progress)) = head else { return };
+        self.head_exit = 0;
+        let Some((cell, progress, next)) = head else { return };
         let (x, y) = (cell % self.width, cell / self.width);
         // Entered from the open side already reached; the entrance, from outside.
         let sides = [
@@ -169,9 +175,13 @@ impl Cells {
             .iter()
             .position(|&(bit, n)| open(bit) && n.is_some_and(|n| self.texels[n][0] & STATE != 0))
             .or_else(|| sides.iter().position(|&(bit, n)| open(bit) && n.is_none()));
-        if let Some(side) = from {
-            self.head = [x as f32, y as f32, side as f32 + 1.0, progress];
-        }
+        let Some(from) = from else { return };
+        let to = match next {
+            Some(next) => sides.iter().position(|&(_, n)| n == Some(next)),
+            None => (0..4).find(|&s| s != from && open(sides[s].0) && sides[s].1.is_none()),
+        };
+        self.head = [x as f32, y as f32, from as f32 + 1.0, progress];
+        self.head_exit = to.map_or(0, |side| side as u8 + 1);
     }
 }
 
@@ -348,7 +358,15 @@ impl Playback {
         }
         self.done = target;
         let head = match self.events.get(start + target) {
-            Some(&Event::Visit(c)) => Some((c as usize, position.fract() as f32)),
+            Some(&Event::Visit(c)) => {
+                // Turn towards where the search goes from here, unless it backs
+                // straight out.
+                let next = match self.events.get(start + target + 1) {
+                    Some(&Event::Visit(n)) => Some(n as usize),
+                    _ => None,
+                };
+                Some((c as usize, position.fract() as f32, next))
+            }
             _ => None,
         };
         self.cells.set_head(head);
@@ -363,10 +381,13 @@ impl Playback {
             self.cells.solve(self.events[last - k]);
         }
         self.done = target;
-        let head = (target < self.route_cells()).then(|| match self.events[last - target] {
-            Event::Path(c) | Event::Visit(c) | Event::Abandon(c) => {
-                (c as usize, position.fract() as f32)
-            }
+        let cell = |k: usize| {
+            let (Event::Path(c) | Event::Visit(c) | Event::Abandon(c)) = self.events[last - k];
+            c as usize
+        };
+        let head = (target < self.route_cells()).then(|| {
+            let next = (target + 1 < self.route_cells()).then(|| cell(target + 1));
+            (cell(target), position.fract() as f32, next)
         });
         self.cells.head_state = 3;
         self.cells.set_head(head);
@@ -555,6 +576,83 @@ mod tests {
         assert_eq!(path(&playback), playback.route_cells());
         let visited = playback.cells.texels.iter().filter(|t| t[0] & STATE != 0).count();
         assert_eq!(visited, playback.route_cells());
+    }
+
+    /// The side of `cell` that faces `other`, or its opening if `other` is None.
+    fn side(maze: &Maze, cell: usize, other: Option<usize>) -> u8 {
+        let (x, y) = (cell % maze.width, cell / maze.width);
+        let bit = match other {
+            Some(o) if o + 1 == cell => LEFT,
+            Some(o) if o == cell + 1 => RIGHT,
+            Some(o) if o + maze.width == cell => TOP,
+            Some(o) => {
+                assert_eq!(o, cell + maze.width);
+                BOTTOM
+            }
+            None if x == 0 && maze.cells[cell] & LEFT != 0 => LEFT,
+            None if x + 1 == maze.width && maze.cells[cell] & RIGHT != 0 => RIGHT,
+            None if y == 0 && maze.cells[cell] & TOP != 0 => TOP,
+            None => BOTTOM,
+        };
+        bit.trailing_zeros() as u8 + 1
+    }
+
+    #[test]
+    fn head_enters_and_leaves_by_the_route() {
+        for solve in [Solve::Route, Solve::Every] {
+            for seed in 1..=8 {
+                let (maze, mut playback) = round(false, solve, Layout::Web, seed);
+                let events = maze.solve_depth_first();
+                // The cells the head goes through, in order, and where each was
+                // entered from and is left to.
+                let search = &events[..playback.route];
+                let steps: Vec<usize> = match solve {
+                    Solve::Route => events[playback.route..]
+                        .iter()
+                        .rev()
+                        .map(|e| match e {
+                            Event::Path(c) => *c as usize,
+                            _ => unreachable!(),
+                        })
+                        .collect(),
+                    _ => (0..search.len()).collect(),
+                };
+                let mut stack: Vec<usize> = Vec::new();
+                for (k, &step) in steps.iter().enumerate() {
+                    let (cell, previous, next) = match solve {
+                        Solve::Route => {
+                            (step, k.checked_sub(1).map(|j| steps[j]), steps.get(k + 1).copied())
+                        }
+                        _ => match search[step] {
+                            Event::Visit(c) => {
+                                let previous = stack.last().copied();
+                                stack.push(c as usize);
+                                let next = match search.get(step + 1) {
+                                    Some(&Event::Visit(n)) => Some(n as usize),
+                                    _ => None,
+                                };
+                                (c as usize, previous, next)
+                            }
+                            _ => {
+                                stack.pop();
+                                continue;
+                            }
+                        },
+                    };
+                    // Half way through this step.
+                    let progress = (k as f64 + 0.5) / steps.len() as f64;
+                    let more = progress * playback.length() - playback.time;
+                    playback.advance(more);
+
+                    let [x, y, from, _] = playback.cells.head;
+                    assert_eq!(y as usize * WIDTH + x as usize, cell);
+                    assert_eq!(from as u8, side(&maze, cell, previous));
+                    let dead_end = next.is_none() && cell != maze.exit;
+                    let to = if dead_end { 0 } else { side(&maze, cell, next) };
+                    assert_eq!(playback.cells.head_exit, to, "{solve:?} cell {cell}");
+                }
+            }
+        }
     }
 
     #[test]
