@@ -239,7 +239,8 @@ fn unvisited_colour(reached: bool, shade: f32, plain: vec3<f32>) -> vec3<f32> {
 }
 
 // Passage colour for styles with a floor: an open side takes the cell's colour
-// only if the neighbour is marked too, or the head is making for it.
+// only if the neighbour is marked too, or the head is making for it. A way out
+// of the maze has no neighbour and always takes the cell's colour.
 fn floor_colour_at(c: vec2<i32>, q: vec2<f32>, open: u32, state: u32, unvisited: vec3<f32>, half_width: f32) -> vec3<f32> {
     let a = abs(q);
     let ground = view.floor_colour.rgb;
@@ -254,7 +255,7 @@ fn floor_colour_at(c: vec2<i32>, q: vec2<f32>, open: u32, state: u32, unvisited:
         let n = c + side;
         let to = u32(view.style.z);
         let ahead = is_head(c) && to != 0u && bit == 1u << (to - 1u);
-        if ((open & bit) != 0u && (!inside(n) || (!ahead && (textureLoad(cells, n, 0).r & MARKS) == 0u && !is_head(n)))) {
+        if ((open & bit) != 0u && inside(n) && !ahead && (textureLoad(cells, n, 0).r & MARKS) == 0u && !is_head(n)) {
             colour = ground;
         }
     }
