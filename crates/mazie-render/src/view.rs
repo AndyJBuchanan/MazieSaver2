@@ -21,9 +21,14 @@ const CAVE: f32 = 0.36;
 /// Half the width of a pipe's collar, as in the shader.
 const COLLAR: f32 = 0.39;
 
+/// The height of a neon tube's centre line and the room above it, as in the
+/// shader.
+const NEON_AXIS: f32 = 0.35;
+const NEON_ROOM: f32 = 0.1;
+
 /// Half a 3D wall's thickness and its height, in cells. For caves the first is
-/// only the rock left between a passage and the edge of its cell; pipes have no
-/// walls, and their height leaves room for collars resting on the ground.
+/// only the rock left between a passage and the edge of its cell; pipes and neon
+/// have no walls, and their height is that of the top of their tubes.
 fn solid_walls(style: Style, wall: f32) -> (f32, f32) {
     let height = HEIGHT_PER_THICKNESS * 2.0 * solid_inset(wall);
     match style {
@@ -31,6 +36,7 @@ fn solid_walls(style: Style, wall: f32) -> (f32, f32) {
         Style::Lines => (0.05, 0.35),
         Style::Caves => (0.5 - CAVE, height),
         Style::Pipes => (0.0, 2.0 * COLLAR),
+        Style::Neon => (0.0, NEON_AXIS + NEON_ROOM),
         _ => (solid_inset(wall), height),
     }
 }
@@ -337,6 +343,8 @@ mod tests {
     fn widths_match_the_shader() {
         assert!(SHADER.contains(&format!("const CAVE: f32 = {CAVE};")));
         assert!(SHADER.contains(&format!("const COLLAR: f32 = {COLLAR};")));
+        assert!(SHADER.contains(&format!("const NEON_AXIS: f32 = {NEON_AXIS};")));
+        assert!(SHADER.contains(&format!("const NEON_ROOM: f32 = {NEON_ROOM};")));
     }
 
     /// A style's number picks its code in the shader.

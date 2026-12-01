@@ -8,15 +8,15 @@ and `docs/backlog.md`. Delete or replace this file once it is out of date.
 
 - No remote. We commit straight to `main`. Collars on 3D dead ends are
   committed.
-- 3D walls, lines, caves and pipes work with `--dimension 3d`; none is picked at
-  random. Neon is not built in 3D.
+- All five styles work with `--dimension 3d`; none is picked at random. Neon is
+  the newest (see `docs/plan.md`).
 - 3D pipes passed a test in Apple's screensaver host. The installed screensaver
   is a normal build of the working tree. The one it replaced during the test is
   in `build/installed-backup`.
 
 ## Agreed order
 
-1. Neon in 3D (not yet planned).
+1. Neon in 3D: done.
 2. Speed again, 30 frames a second being acceptable.
 3. Overhead 3D pipes for whole-maze rounds.
 4. The rest of step 4: how often to follow, and what share are 3D.

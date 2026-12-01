@@ -8,7 +8,8 @@
 // so there the ray steps along by the shape's distance.
 //
 // Pipes are instead round tubes lying on black, found by stepping along the ray
-// by the distance to the nearest one.
+// by the distance to the nearest one. Neon is found the same way: thin tubes
+// held above the ground, with their glow painted on it beneath them.
 //
 // x and y are the maze's own, in cells; z is up. A rim outside the maze makes
 // the outer walls as thick as the inner ones: cells just outside take their
@@ -30,6 +31,11 @@ const TUBE_STEPS: i32 = 48;
 const AXIS: f32 = COLLAR;
 // A collar's end face is this much darker, to read as a cap.
 const CAP_FACE: f32 = 0.72;
+// The height of a neon tube's centre line, and its half width, as the flat one's
+// bright core, but kept within the room left for it above that height.
+const NEON_AXIS: f32 = 0.35;
+const NEON_RADIUS: f32 = 0.07;
+const NEON_ROOM: f32 = 0.1;
 // Toward the light on pipes: south west and above.
 const TUBE_LIGHT: vec3<f32> = vec3<f32>(-0.32, 0.55, 0.77);
 // The floor, and the foot of a wall, darken by up to this near where they meet,
@@ -216,16 +222,16 @@ fn pipe_distance(q: vec2<f32>, z: f32, open: u32) -> f32 {
     return min(max(tube, -along), collar);
 }
 
-// The way a pipe faces at a point: the way its distance grows.
-fn pipe_normal(q: vec2<f32>, z: f32, open: u32) -> vec3<f32> {
+// The way a tube faces at a point: the way its distance grows.
+fn tube_normal(q: vec2<f32>, z: f32, open: u32) -> vec3<f32> {
     // Four samples at the corners of a tetrahedron.
     let k = vec2<f32>(1.0, -1.0);
     let e = 0.002;
     return normalize(
-        k.xyy * pipe_distance(q + k.xy * e, z + k.y * e, open)
-            + k.yyx * pipe_distance(q + k.yy * e, z + k.x * e, open)
-            + k.yxy * pipe_distance(q + k.yx * e, z + k.y * e, open)
-            + k.xxx * pipe_distance(q + k.xx * e, z + k.x * e, open),
+        k.xyy * tube_distance(q + k.xy * e, z + k.y * e, open)
+            + k.yyx * tube_distance(q + k.yy * e, z + k.x * e, open)
+            + k.yxy * tube_distance(q + k.yx * e, z + k.y * e, open)
+            + k.xxx * tube_distance(q + k.xx * e, z + k.x * e, open),
     );
 }
 
@@ -238,7 +244,7 @@ fn pipe_colour(p: vec3<f32>, c: vec2<i32>, dir: vec3<f32>) -> vec3<f32> {
     let plain = unvisited_colour(reached, f32(texel.g) / 255.0, view.idle.rgb);
     let base = state_colour(state_at(c, f, value), plain);
     let q = p.xy - vec2<f32>(c) - 0.5;
-    let n = pipe_normal(q, p.z, value & 15u);
+    let n = tube_normal(q, p.z, value & 15u);
     var lit = 0.22 + 0.78 * max(dot(n, TUBE_LIGHT), 0.0);
     if (countOneBits(value & 15u) == 1u && dead_end_along(q, value & 15u) < 0.002 - END_DEPTH) {
         lit *= CAP_FACE;
@@ -248,9 +254,55 @@ fn pipe_colour(p: vec3<f32>, c: vec2<i32>, dir: vec3<f32>) -> vec3<f32> {
     return base * lit + vec3<f32>(0.22 * shine);
 }
 
-// Pipes lie within their own cells, so the ray is followed cell by cell and
-// only the pipes of the cell it is over are tried.
-fn trace_pipes(origin: vec3<f32>, dir: vec3<f32>) -> vec3<f32> {
+// ---- Neon ----
+
+// At least a pixel and a half across, so that far tubes do not break up.
+fn neon_radius() -> f32 {
+    return min(max(NEON_RADIUS, 0.75 / view.cell_px), NEON_ROOM);
+}
+
+// The distance to the neon tubes of a cell. Their ends and corners are round.
+fn neon_distance(q: vec2<f32>, z: f32, open: u32) -> f32 {
+    return length(vec2<f32>(neon_shape(q, open).d, z - NEON_AXIS)) - neon_radius();
+}
+
+// Tubes light themselves: no light falls on them, and they are brightest where
+// they face the eye.
+fn neon_colour(p: vec3<f32>, c: vec2<i32>, dir: vec3<f32>) -> vec3<f32> {
+    let texel = textureLoad(cells, c, 0);
+    let value = texel.r;
+    let f = clamp(p.xy - vec2<f32>(c), vec2<f32>(0.0), vec2<f32>(1.0));
+    let state = state_at(c, f, value);
+    let lit = neon_lit(state, (value & REACHED) != 0u, f32(texel.g) / 255.0);
+    let facing = max(dot(tube_normal(p.xy - vec2<f32>(c) - 0.5, p.z, value & 15u), -dir), 0.0);
+    return mix(lit, neon_hot(lit, state), facing * facing);
+}
+
+// The glow on the ground at `p`, under the tubes of its cell.
+fn neon_ground(p: vec2<f32>) -> vec3<f32> {
+    let c = vec2<i32>(floor(p));
+    if (!inside(c)) {
+        return vec3<f32>(0.0);
+    }
+    let texel = textureLoad(cells, c, 0);
+    let value = texel.r;
+    let f = p - vec2<f32>(c);
+    let lit = neon_lit(state_at(c, f, value), (value & REACHED) != 0u, f32(texel.g) / 255.0);
+    return lit * neon_glow(neon_shape(f - 0.5, value & 15u).across);
+}
+
+// ---- Tubes ----
+
+fn tube_distance(q: vec2<f32>, z: f32, open: u32) -> f32 {
+    if (STYLE == NEON) {
+        return neon_distance(q, z, open);
+    }
+    return pipe_distance(q, z, open);
+}
+
+// Tubes lie within their own cells, so the ray is followed cell by cell and
+// only the tubes of the cell it is over are tried.
+fn trace_tubes(origin: vec3<f32>, dir: vec3<f32>) -> vec3<f32> {
     let black = vec3<f32>(0.0);
     let top = (origin.z - view.lens.w) / -dir.z;
     let ground = origin.z / -dir.z;
@@ -272,14 +324,17 @@ fn trace_pipes(origin: vec3<f32>, dir: vec3<f32>) -> vec3<f32> {
     for (var i = 0; i < MAX_CELLS; i++) {
         let exit = min(min(next.x, next.y), end);
         let open = textureLoad(cells, c, 0).r & 15u;
-        // A cell with no way open yet has no pipe.
+        // A cell with no way open yet has no tube.
         if (open != 0u) {
             let middle = vec2<f32>(c) + 0.5;
             for (var j = 0; j < TUBE_STEPS; j++) {
                 let p = origin + dir * t;
-                let d = pipe_distance(p.xy - middle, p.z, open);
-                // Within a quarter of a pixel of a pipe is on it.
+                let d = tube_distance(p.xy - middle, p.z, open);
+                // Within a quarter of a pixel of a tube is on it.
                 if (d < 0.25 * t / view.lens.z || (j == TUBE_STEPS - 1 && t < exit)) {
+                    if (STYLE == NEON) {
+                        return neon_colour(p, c, dir);
+                    }
                     return pipe_colour(p, c, dir);
                 }
                 if (t >= exit) {
@@ -302,6 +357,9 @@ fn trace_pipes(origin: vec3<f32>, dir: vec3<f32>) -> vec3<f32> {
         if (!inside(c)) {
             break;
         }
+    }
+    if (STYLE == NEON) {
+        return neon_ground((origin + dir * ground).xy);
     }
     return black;
 }
@@ -396,8 +454,8 @@ fn look(pixel: vec2<f32>) -> vec3<f32> {
     let origin = vec3<f32>(view.eye.xy, 0.0) - forward * back;
     let from_middle = pixel - view.lens.xy * 0.5;
     let dir = normalize(forward * focal + right * from_middle.x + down * from_middle.y);
-    if (STYLE == PIPES) {
-        return trace_pipes(origin, dir);
+    if (STYLE == PIPES || STYLE == NEON) {
+        return trace_tubes(origin, dir);
     }
     return trace(origin, dir);
 }

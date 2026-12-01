@@ -275,6 +275,25 @@ fn state_at(c: vec2<i32>, f: vec2<f32>, value: u32) -> u32 {
     return (value & STATE) >> 4u;
 }
 
+// ---- Neon colours ----
+
+// A tube's own colour. Those not yet visited or built are unlit.
+fn neon_lit(state: u32, reached: bool, shade: f32) -> vec3<f32> {
+    var unlit = view.idle.rgb * 0.45;
+    if (reached) { unlit = unvisited_colour(true, shade, view.idle.rgb); }
+    return state_colour(state, unlit);
+}
+
+// The same where it is brightest: whiter on the solver's current path and answer.
+fn neon_hot(lit: vec3<f32>, state: u32) -> vec3<f32> {
+    return mix(lit, vec3<f32>(1.0), select(0.15, 0.55, state == 1u || state == 3u));
+}
+
+// How strong the glow is, from 0 on the centre line to 1 at its limit.
+fn neon_glow(across: f32) -> f32 {
+    return pow(1.0 - across, 2.5) * 0.6;
+}
+
 // ---- Camera and shading ----
 
 @fragment
@@ -303,14 +322,9 @@ fn fs(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
         }
         case NEON: {
             let shape = neon_shape(q, open);
-            // Tubes not yet visited or built are unlit.
-            var unlit = view.idle.rgb * 0.45;
-            if (reached) { unlit = tube; }
-            let lit = state_colour(state, unlit);
+            let lit = neon_lit(state, reached, shade);
             let core = cover(shape.d - max(0.07, 0.75 / view.cell_px));
-            let glow = pow(1.0 - shape.across, 2.5);
-            let hot = mix(lit, vec3<f32>(1.0), select(0.15, 0.55, state == 1u || state == 3u));
-            colour = mix(lit * glow * 0.6, hot, core);
+            colour = mix(lit * neon_glow(shape.across), neon_hot(lit, state), core);
         }
         case CAVES: {
             let shape = cave_shape(q, open);

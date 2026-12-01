@@ -502,6 +502,28 @@ acceptable; many machines are much slower than this one), and for pipes in
 whole-maze rounds, 3D seen straight overhead. Only pipes are to lose their 2D
 version. How to tell whether a machine can manage is deferred.
 
+### Step 3b, part 4: neon, as built (1 December 2026)
+
+Chosen by watching four versions in a window.
+
+- Thin tubes with the flat core's half width (0.07 of a cell, at least 0.75 of a
+  pixel), square corners and round ends, on black. They light themselves, and
+  are brightest where they face the eye.
+- Their glow, as the flat one, is painted on the ground of their own cell.
+- Centre line 0.35 of a cell high, picked over 0.15, 0.25, and 0.25 with a halo
+  round the tube. The halo is not in the code: a rough version took 25.7 ms a
+  frame against 13.1 without.
+- Pipes and neon share the cell by cell tracing. Pictures of 2D and of the other
+  3D styles are unchanged (36 compared).
+- Followed route at 3840x2160, 5 alternating rounds: 13.9 to 15.7 ms a frame,
+  about 7% more than at height 0.25.
+- Over 12 pictures at 2940x1912, 56 pixels were unlike a finely stepped
+  reference. The place looked at is a tube's edge drawn a fraction of a pixel
+  wider.
+- Window at 2940x1846, route: all four versions held 60 frames a second. The
+  chosen one then did so over three mazes and part of a fourth, with builds and
+  both ways of solving.
+
 ## Round 1, as built
 
 Done: first commit, recipes and sequencer, renderer rework, random cell size,
