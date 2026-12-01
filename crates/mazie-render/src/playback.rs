@@ -332,6 +332,15 @@ impl Playback {
         }
     }
 
+    pub fn phase(&self) -> Phase {
+        self.phase
+    }
+
+    /// Whether the camera is on its way in, following, or on its way out.
+    pub fn moving(&self) -> bool {
+        self.track.is_some() && matches!(self.phase, Phase::Approach | Phase::Solve | Phase::Return)
+    }
+
     /// Where the camera is now.
     pub fn camera(&self, screen: (u32, u32)) -> Camera {
         let maze = (self.cells.width, self.cells.height);

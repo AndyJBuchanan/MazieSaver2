@@ -85,6 +85,12 @@ final class MazieSaver2View: ScreenSaverView
         let now = CACurrentMediaTime()
         if mazie_frame(engine, now - lastFrame) { framesDrawn += 1 }
         lastFrame = now
+        // How well it is keeping up, for testing on other machines.
+        while let line = mazie_report(engine)
+        {
+            let text = String(cString: line)
+            log.notice("\(text, privacy: .public)")
+        }
 
         // One line in the system log after about 5 seconds, to diagnose a black screen.
         ticks += 1

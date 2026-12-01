@@ -3,9 +3,11 @@
 mod camera;
 mod pace;
 mod palette;
+mod picture;
 mod playback;
 mod recipe;
 mod show;
+mod slow;
 mod view;
 
 pub use mazie_core::Layout;

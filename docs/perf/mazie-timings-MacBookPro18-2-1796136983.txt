@@ -1,0 +1,27 @@
+Mazie timings 0.1.0
+model MacBookPro18,2
+processor Apple M1 Max
+graphics Apple M1 Max (Metal, IntegratedGpu)
+macOS 26.7.3, built for aarch64
+power: Now drawing from 'AC Power'
+window 3456x2168, scale 2, refresh 120 Hz
+
+flat walls, whole maze
+  cell 12 pixels, maze 288x180, setup 184 ms
+  window: 120.0 frames/s, slowest second 119.6, late 1.2%, over 40 ms 0.0%, longest gap 20 ms
+  off screen: 2.0 ms a frame (19 in 20 under 2.6)
+
+3D pipes, whole maze, small cells
+  cell 24 pixels, maze 144x90, setup 493 ms
+  window: 23.6 frames/s, slowest second 22.8, late 100.0%, over 40 ms 74.5%, longest gap 51 ms
+  off screen: 43.8 ms a frame (19 in 20 under 44.8)
+
+3D pipes, whole maze, large cells
+  cell 56 pixels, maze 61x38, setup 6 ms
+  window: 55.9 frames/s, slowest second 54.6, late 100.0%, over 40 ms 0.0%, longest gap 21 ms
+  off screen: 18.1 ms a frame (19 in 20 under 18.6)
+
+3D pipes, followed route
+  cell 43 pixels, maze 80x50, setup 6 ms
+  window: 75.9 frames/s, slowest second 71.8, late 80.7%, over 40 ms 0.0%, longest gap 22 ms
+  off screen: 12.8 ms a frame (19 in 20 under 13.6)

@@ -7,11 +7,13 @@ Priorities: **macOS first, Windows second**, Raspberry Pi (4 and 5) a distant
 third. Skip Pi work for now, but do not make choices that rule it out; ask if
 unsure.
 
-## Status (30 November 2026)
+## Status (1 December 2026)
 
 Works on macOS, as a window and as a screensaver. Each maze gets a random recipe:
 cell size (3 to 14 points; pipes 12 to 28), tile type (walls, lines, pipes, neon or caves),
-colours and one of two maze layouts. Half are shown being built, taking 4 to 20
+colours and one of two maze layouts. Pipes are drawn in 3D, the rest flat; while their view is still only what
+changes is redrawn, and a machine too slow for following them draws that at half
+size. Half are shown being built, taking 4 to 20
 seconds and shaded by distance from the entrance. The depth-first solve shows
 every step (6 to 90 seconds, the answer then traced back from the exit), or a head
 running only the route (6 to 45 seconds), or the answer already shown. One maze
@@ -52,7 +54,7 @@ Anything not chosen is random:
 | `--solve` | `every`, `route`, `shown` |
 | `--view` | `whole`, `follow` (not with `--solve shown`). Whole if only `--cell` is given |
 | `--layout` | `current`, `web` |
-| `--dimension` | `2d`, `3d` (a trial: walls unless `--style` gives another; followed unless `--view whole` or `--solve shown`; `2d` unless given) |
+| `--dimension` | `2d`, `3d`. Unless given, `3d` for pipes and `2d` for the rest. Giving `3d` means walls unless `--style` gives another, and followed unless `--view whole` or `--solve shown` |
 | `--seed` | Number of the first maze |
 
 The window prints each maze's recipe; give the same values to see it again.
@@ -63,12 +65,38 @@ through that phase, 0 to 1).
 
 If `cargo` is not found, use `~/.cargo/bin/cargo`.
 
+## Timings from other Macs
+
+    hosts/macos/timings.sh                    # makes build/MazieTimings.zip
+
+Copy the zip over, unzip and open MazieTimings. It runs fixed rounds full
+screen, about 5 minutes, then shows a text report on the desktop. Plug laptops
+in, close other programs and leave it alone; it keeps the display awake, and Esc
+stops it. Short pauses between rounds are the off-screen timing. It is not notarised, so a copy that
+arrived by AirDrop or download is blocked at first: allow it in System Settings,
+Privacy & Security, Open Anyway (older macOS: right-click, Open).
+
+Intel Macs need `rustup target add x86_64-apple-darwin` before building. The
+same rounds run from source with `mazie-app --timings`.
+`mazie-app --check-keep` compares redrawing only what changes with redrawing
+everything.
+
 ## macOS screensaver
 
     hosts/macos/build.sh                      # makes build/MazieSaver2.saver
     swiftc -O hosts/macos/loadtest.swift -o build/loadtest
     build/loadtest build/MazieSaver2.saver            # visible window
     build/loadtest build/MazieSaver2.saver --hidden   # window never shown
+
+It holds Apple silicon and Intel code (macOS 13 or later), the latter needing
+`rustup target add x86_64-apple-darwin`.
+
+How well it keeps up goes to the system log (see below), a line for each maze and
+phase. `MAZIE_FEATURES=tour hosts/macos/build.sh` makes a test build whose first
+rounds on a full screen are pipes: whole, followed, then whole again.
+
+On another Mac, remove the download mark before double-clicking the saver, as it
+is not notarised: `xattr -dr com.apple.quarantine MazieSaver2.saver`.
 
 Install or update for the current user:
 
@@ -127,5 +155,5 @@ it with `notarytool` and a keychain profile; that profile has not been tried her
 
 - Windows and Raspberry Pi: not built or run.
 - Memory and process behaviour over long runs; more than one display.
-- Apple silicon only; no Intel build.
+- The Intel half of the screensaver has only been load-tested under Rosetta.
 - Resizing the app window scales the maze rather than making a new one.

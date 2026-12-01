@@ -8,3 +8,7 @@ mazie-render = { version = "0.1.0", path = "../mazie-render" }
 
 [lib]
 crate-type = ["staticlib"]
+
+[features]
+# For testing: the first rounds on a full screen are chosen pipe rounds.
+tour = []

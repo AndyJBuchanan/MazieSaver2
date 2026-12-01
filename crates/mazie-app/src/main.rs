@@ -2,15 +2,22 @@
 //!
 //! mazie-app [choices] [--fullscreen] [--novsync] [--seconds N]
 //! mazie-app --bench
+//! mazie-app --check-keep [choices] [--size WxH] [--scale S] [--seed N]
+//!     Compare redrawing only what changes with redrawing everything.
+//! mazie-app --timings [--seconds N] [--windowed] [--out FILE]
+//!     Fixed rounds for comparing computers, with a report. Also what runs when
+//!     the program is named MazieTimings.
 //! mazie-app --shot FILE.png [choices] [--size WxH] [--scale S] [--phase NAME]
 //!           [--at FRACTION]
 //!
 //! Choices, otherwise random: --style walls|lines|pipes|neon|caves,
 //! --palette NAME|generated, --cell PIXELS, --build animated|instant,
 //! --solve every|route|shown, --view whole|follow, --layout current|web.
-//! --dimension 2d|3d (2d unless given; 3d is followed unless the view is whole
-//! or the solve shown).
+//! --dimension 2d|3d (unless given, 3d for pipes and 2d for the rest; giving
+//! 3d means walls unless a style is given, followed unless the view is whole or
+//! the solve shown).
 //! --seed N picks the first maze.
+//! --assume-slow draws moving 3D pipes at half size, as on a slow machine.
 //! --phase start|build|pause|clear|approach|solve|return|trace|hold is where --at
 //! applies (solve unless given).
 
@@ -28,6 +35,7 @@ use winit::keyboard::{Key, NamedKey};
 use winit::window::{Fullscreen, Window, WindowId};
 
 mod offscreen;
+mod timings;
 
 struct Options {
     choices: Choices,
@@ -35,6 +43,7 @@ struct Options {
     fullscreen: bool,
     vsync: bool,
     seconds: Option<f64>,
+    assume_slow: bool,
 }
 
 fn seed() -> u64 {
@@ -85,7 +94,10 @@ impl App {
             scale: window.scale_factor() as f32,
         };
         let first = self.options.seed.unwrap_or_else(seed);
-        let show = Show::new(&device, config.format, screen, self.options.choices, first);
+        let mut show = Show::new(&device, config.format, screen, self.options.choices, first);
+        if self.options.assume_slow {
+            show.set_slow();
+        }
         let info = adapter.get_info();
         println!(
             "{} ({:?}), window {}x{}",
@@ -296,24 +308,39 @@ fn main() -> Result<(), String> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let flag = |name: &str| args.iter().any(|a| a == name);
     let value = |name: &str| args.iter().position(|a| a == name).and_then(|i| args.get(i + 1));
+    // The copy packaged for other computers is only this, run by double click.
+    let packaged = std::env::current_exe()
+        .is_ok_and(|path| path.file_stem().is_some_and(|name| name == "MazieTimings"));
+    if packaged || flag("--timings") {
+        return timings::run(timings::Settings {
+            seconds: value("--seconds").and_then(|v| v.parse().ok()),
+            fullscreen: !flag("--windowed"),
+            out: value("--out").map(Into::into),
+        });
+    }
     let options = Options {
         choices: choices(&value)?,
         seed: value("--seed").and_then(|v| v.parse().ok()),
         fullscreen: flag("--fullscreen"),
         vsync: !flag("--novsync"),
         seconds: value("--seconds").and_then(|v| v.parse().ok()),
+        assume_slow: flag("--assume-slow"),
     };
 
     if flag("--bench") {
         generator_bench();
         return offscreen::bench();
     }
+    let (width, height) = value("--size")
+        .and_then(|v| v.split_once('x'))
+        .and_then(|(w, h)| Some((w.parse().ok()?, h.parse().ok()?)))
+        .unwrap_or((1280, 768));
+    let scale = value("--scale").and_then(|v| v.parse().ok()).unwrap_or(2.0);
+    if flag("--check-keep") {
+        let screen = Screen { width, height, scale };
+        return offscreen::check_keep(screen, options.choices, options.seed.unwrap_or(11));
+    }
     if let Some(path) = value("--shot") {
-        let (width, height) = value("--size")
-            .and_then(|v| v.split_once('x'))
-            .and_then(|(w, h)| Some((w.parse().ok()?, h.parse().ok()?)))
-            .unwrap_or((1280, 768));
-        let scale = value("--scale").and_then(|v| v.parse().ok()).unwrap_or(2.0);
         let at = value("--at").and_then(|v| v.parse().ok()).unwrap_or(0.55);
         let screen = Screen { width, height, scale };
         let phase = value("--phase")
@@ -332,7 +359,7 @@ fn main() -> Result<(), String> {
             choices.view.get_or_insert(View::Follow);
         }
         let seed = options.seed.unwrap_or(11);
-        return offscreen::shot(path, screen, choices, seed, (phase, at));
+        return offscreen::shot(path, screen, choices, seed, (phase, at), options.assume_slow);
     }
 
     let event_loop = EventLoop::new().map_err(|e| e.to_string())?;

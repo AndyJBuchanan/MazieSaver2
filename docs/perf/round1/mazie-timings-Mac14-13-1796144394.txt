@@ -1,0 +1,72 @@
+Mazie timings 0.1.0, round 1
+model Mac14,13
+processor Apple M2 Max
+graphics Apple M2 Max (Metal, IntegratedGpu)
+macOS 26.7.3, built for aarch64
+power: Now drawing from 'AC Power'
+window 5120x2880, scale 2, refresh 60 Hz, panel 3840x2160, displays 2
+
+flat walls, whole maze
+  cell 12 pixels, maze 426x240, drawn at 100%, setup 12 ms
+  window: 60.0 frames/s, slowest second 60.0, late 0.0%, over 40 ms 0.0%, longest gap 18 ms
+  off screen: 1.1 ms a frame (19 in 20 under 1.9)
+
+whole maze, small cells, redrawn in full
+  cell 24 pixels, maze 213x120, drawn at 100%, setup 8 ms
+  window: 12.1 frames/s, slowest second 11.8, late 100.0%, over 40 ms 100.0%, longest gap 101 ms
+  off screen: 83.2 ms a frame (19 in 20 under 83.8)
+
+whole maze, small cells, only changes redrawn
+  cell 24 pixels, maze 213x120, drawn at 100%, setup 7 ms
+  window: 59.8 frames/s, slowest second 56.0, late 0.1%, over 40 ms 0.1%, longest gap 85 ms
+  off screen: 1.6 ms a frame (19 in 20 under 2.3)
+
+whole maze, large cells, redrawn in full
+  cell 56 pixels, maze 91x51, drawn at 100%, setup 5 ms
+  window: 30.6 frames/s, slowest second 30.0, late 95.8%, over 40 ms 0.0%, longest gap 34 ms
+  off screen: 33.3 ms a frame (19 in 20 under 33.5)
+
+whole maze, large cells, only changes redrawn
+  cell 56 pixels, maze 91x51, drawn at 100%, setup 5 ms
+  window: 59.9 frames/s, slowest second 59.0, late 0.1%, over 40 ms 0.0%, longest gap 35 ms
+  off screen: 1.4 ms a frame (19 in 20 under 2.2)
+
+whole maze, small cells, building and clearing, only changes redrawn
+  cell 24 pixels, maze 213x120, drawn at 100%, setup 9 ms
+  window: 60.0 frames/s, slowest second 59.0, late 0.1%, over 40 ms 0.0%, longest gap 33 ms
+    start: 60.0 frames/s, slowest second 59.9, late 0.0%, over 40 ms 0.0%, longest gap 18 ms
+    build: 59.9 frames/s, slowest second 59.0, late 0.2%, over 40 ms 0.0%, longest gap 33 ms
+    pause: 60.0 frames/s, slowest second 60.0, late 0.0%, over 40 ms 0.0%, longest gap 18 ms
+    clear: 60.0 frames/s, slowest second 60.0, late 0.0%, over 40 ms 0.0%, longest gap 18 ms
+    solve: 60.0 frames/s, slowest second 60.0, late 0.0%, over 40 ms 0.0%, longest gap 18 ms
+    trace: 60.0 frames/s, slowest second 59.9, late 0.0%, over 40 ms 0.0%, longest gap 18 ms
+    hold: 60.0 frames/s, slowest second 60.0, late 0.0%, over 40 ms 0.0%, longest gap 18 ms
+  off screen: 1.0 ms a frame (19 in 20 under 3.3)
+
+followed route, full size
+  cell 64 pixels, maze 80x45, drawn at 100%, setup 8 ms
+  window: 54.1 frames/s, slowest second 51.0, late 10.9%, over 40 ms 0.0%, longest gap 34 ms
+  off screen: 19.7 ms a frame (19 in 20 under 19.9)
+
+followed route, panel size
+  cell 64 pixels, maze 80x45, drawn at 75%, setup 6 ms
+  window: 60.0 frames/s, slowest second 59.9, late 0.0%, over 40 ms 0.0%, longest gap 18 ms
+  off screen: 14.0 ms a frame (19 in 20 under 14.2)
+
+followed route, half size
+  cell 64 pixels, maze 80x45, drawn at 50%, setup 5 ms
+  window: 60.0 frames/s, slowest second 59.9, late 0.0%, over 40 ms 0.0%, longest gap 18 ms
+  off screen: 8.9 ms a frame (19 in 20 under 9.1)
+
+whole maze, small cells, redrawn in full, panel size
+  cell 24 pixels, maze 213x120, drawn at 75%, setup 7 ms
+  window: 17.7 frames/s, slowest second 17.4, late 100.0%, over 40 ms 100.0%, longest gap 67 ms
+  off screen: 56.7 ms a frame (19 in 20 under 57.4)
+
+whole maze, small cells, redrawn in full, again
+  cell 24 pixels, maze 213x120, drawn at 100%, setup 7 ms
+  window: 12.1 frames/s, slowest second 12.0, late 99.1%, over 40 ms 99.1%, longest gap 166 ms
+  off screen: 83.3 ms a frame (19 in 20 under 83.7)
+
+look: full and panel size in turn
+  shown

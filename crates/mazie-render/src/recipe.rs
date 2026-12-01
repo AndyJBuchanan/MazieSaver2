@@ -130,7 +130,7 @@ impl View {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Dimension {
     Flat,
-    /// Never picked at random.
+    /// Picked at random only for pipes, which are otherwise never flat.
     Solid,
 }
 
@@ -167,8 +167,9 @@ pub struct Choices {
     /// Picked at random only on a large enough screen, with no cell size given.
     pub view: Option<View>,
     pub layout: Option<Layout>,
-    /// Flat unless given. In 3D the style defaults to walls, and the view to
-    /// followed, or whole if the answer is only shown.
+    /// Unless given, 3D for pipes and flat for the rest. When 3D is given the
+    /// style defaults to walls, and the view to followed, or whole if the answer
+    /// is only shown.
     pub dimension: Option<Dimension>,
 }
 
@@ -200,16 +201,15 @@ impl Recipe {
     /// its seed with the choices forced.
     pub fn pick(seed: u64, screen: Screen, choices: Choices, previous: Option<&Recipe>) -> Recipe {
         let stream = |key: u64| Rng::new(seed ^ (key << 32));
-        let dimension = choices.dimension.unwrap_or(Dimension::Flat);
         // Following has nothing to follow if the answer is only shown.
         let solid_view = if choices.solve == Some(Solve::Shown) { View::Whole } else { View::Follow };
-        let choices = match dimension {
-            Dimension::Flat => choices,
-            Dimension::Solid => Choices {
+        let choices = match choices.dimension {
+            Some(Dimension::Solid) => Choices {
                 style: choices.style.or(Some(Style::Walls)),
                 view: choices.view.or(Some(solid_view)),
                 ..choices
             },
+            _ => choices,
         };
 
         let mut rng = stream(1);
@@ -218,6 +218,11 @@ impl Recipe {
             if previous.is_none_or(|p| p.style != style) {
                 break style;
             }
+        });
+
+        let dimension = choices.dimension.unwrap_or(match style {
+            Style::Pipes => Dimension::Solid,
+            _ => Dimension::Flat,
         });
 
         // One time in five, a generated set.
@@ -558,13 +563,30 @@ mod tests {
     }
 
     #[test]
-    fn solid_is_only_picked_when_asked_for() {
+    fn only_pipes_are_solid_unless_asked() {
         let mut previous = None;
-        for seed in 0..500 {
+        let mut views = [0; 2];
+        for seed in 0..5000 {
             let r = Recipe::pick(seed, SCREEN, Choices::default(), previous.as_ref());
-            assert_eq!(r.dimension, Dimension::Flat);
+            assert_eq!(r.dimension == Dimension::Solid, r.style == Style::Pipes, "{r:?}");
+            if r.dimension == Dimension::Solid {
+                views[r.view as usize] += 1;
+            }
             previous = Some(r);
         }
+        // Pipes are whole or followed as often as any style.
+        let [whole, followed] = views;
+        assert!(followed > 0 && whole > 4 * followed, "{views:?}");
+        let flat = Choices {
+            style: Some(Style::Pipes),
+            dimension: Some(Dimension::Flat),
+            ..Default::default()
+        };
+        assert_eq!(Recipe::pick(1, SCREEN, flat, None).dimension, Dimension::Flat);
+    }
+
+    #[test]
+    fn solid_asked_for_means_followed_walls() {
         let choices = Choices { dimension: Some(Dimension::Solid), ..Default::default() };
         let mut every = 0;
         for seed in 0..100 {

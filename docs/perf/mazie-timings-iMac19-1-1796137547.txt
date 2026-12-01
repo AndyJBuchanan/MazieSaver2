@@ -1,0 +1,27 @@
+Mazie timings 0.1.0
+model iMac19,1
+processor Intel(R) Core(TM) i9-9900K CPU @ 3.60GHz
+graphics AMD Radeon Pro 580X (Metal, DiscreteGpu)
+macOS 15.8.3, built for x86_64
+power: Now drawing from 'AC Power'
+window 5120x2880, scale 2, refresh 59 Hz
+
+flat walls, whole maze
+  cell 12 pixels, maze 426x240, setup 299 ms
+  window: 60.0 frames/s, slowest second 59.9, late 0.1%, over 40 ms 0.0%, longest gap 30 ms
+  off screen: 2.0 ms a frame (19 in 20 under 2.2)
+
+3D pipes, whole maze, small cells
+  cell 24 pixels, maze 213x120, setup 1112 ms
+  window: 11.9 frames/s, slowest second 11.8, late 100.0%, over 40 ms 100.0%, longest gap 101 ms
+  off screen: 79.5 ms a frame (19 in 20 under 82.9)
+
+3D pipes, whole maze, large cells
+  cell 56 pixels, maze 91x51, setup 9 ms
+  window: 13.2 frames/s, slowest second 13.1, late 100.0%, over 40 ms 100.0%, longest gap 84 ms
+  off screen: 71.6 ms a frame (19 in 20 under 75.6)
+
+3D pipes, followed route
+  cell 64 pixels, maze 80x45, setup 9 ms
+  window: 10.4 frames/s, slowest second 9.8, late 100.0%, over 40 ms 100.0%, longest gap 116 ms
+  off screen: 88.7 ms a frame (19 in 20 under 92.9)

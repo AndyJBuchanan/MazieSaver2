@@ -1,8 +1,10 @@
 //! The slideshow: play a maze to its recipe, then move on.
 
 use crate::playback::{Phase, Playback};
-use crate::{Choices, MazeView, Recipe, Screen};
+use crate::slow::Pace;
+use crate::{Choices, Dimension, MazeView, Recipe, Screen, Style};
 use mazie_core::{Builder, Maze};
+use std::collections::VecDeque;
 use std::sync::mpsc;
 
 fn make_round(recipe: Recipe, screen: Screen, limit: usize) -> Playback {
@@ -34,6 +36,13 @@ pub struct Show {
     limit: usize,
     current: Playback,
     next: mpsc::Receiver<Playback>,
+    /// Choices for the next rounds, in place of `choices`, while there are any.
+    opening: VecDeque<Choices>,
+    /// Watches whether a moving 3D view keeps up.
+    pace: Pace,
+    /// The share of the screen's width and height to draw at, if fixed by the
+    /// caller.
+    scale: Option<f32>,
 }
 
 impl Show {
@@ -44,11 +53,26 @@ impl Show {
         choices: Choices,
         seed: u64,
     ) -> Self {
+        Self::with_opening(device, format, screen, &[], choices, seed)
+    }
+
+    /// The same, but with the first rounds' choices given in turn.
+    pub fn with_opening(
+        device: &wgpu::Device,
+        format: wgpu::TextureFormat,
+        screen: Screen,
+        opening: &[Choices],
+        choices: Choices,
+        seed: u64,
+    ) -> Self {
         let limit = device.limits().max_texture_dimension_2d as usize;
-        let current = make_round(Recipe::pick(seed, screen, choices, None), screen, limit);
+        let mut opening: VecDeque<Choices> = opening.iter().copied().collect();
+        let first = opening.pop_front().unwrap_or(choices);
+        let current = make_round(Recipe::pick(seed, screen, first, None), screen, limit);
         let view = MazeView::new(device, format, &current.cells, &current.recipe);
-        let next = Self::following(&current.recipe, screen, choices, limit);
-        Show { view, screen, choices, limit, current, next }
+        let after = opening.pop_front().unwrap_or(choices);
+        let next = Self::following(&current.recipe, screen, after, limit);
+        Show { view, screen, choices, limit, current, next, opening, pace: Pace::default(), scale: None }
     }
 
     fn following(after: &Recipe, screen: Screen, choices: Choices, limit: usize) -> mpsc::Receiver<Playback> {
@@ -65,6 +89,48 @@ impl Show {
         (self.current.cells.width, self.current.cells.height)
     }
 
+    pub fn phase(&self) -> Phase {
+        self.current.phase()
+    }
+
+    /// While a 3D pipes view is still, redraw only what changes: on unless
+    /// turned off to compare.
+    pub fn set_keep(&mut self, keep: bool) {
+        self.view.keep = keep;
+    }
+
+    /// Always draw at this share of the screen's width and height (0 to 1),
+    /// enlarged to fill it, in place of judging by the pace. For timing.
+    pub fn set_scale(&mut self, scale: f32) {
+        self.scale = Some(scale.clamp(0.1, 1.0));
+    }
+
+    /// Take it that moving 3D views do not keep up. For testing.
+    pub fn set_slow(&mut self) {
+        self.pace.slow = true;
+    }
+
+    /// Whether moving 3D views have been found too slow to draw at full size.
+    pub fn slow(&self) -> bool {
+        self.pace.slow
+    }
+
+    /// Whether the picture is now being drawn smaller than the screen.
+    pub fn small(&self) -> bool {
+        self.drawing_scale() < 1.0
+    }
+
+    /// The share of the screen's width and height to draw at.
+    fn drawing_scale(&self) -> f32 {
+        self.scale.unwrap_or_else(|| self.pace.scale(self.moving_pipes()))
+    }
+
+    /// Whether the view is a 3D pipes one on the move.
+    fn moving_pipes(&self) -> bool {
+        let recipe = &self.current.recipe;
+        recipe.dimension == Dimension::Solid && recipe.style == Style::Pipes && self.current.moving()
+    }
+
     /// The screen changed; later mazes are made to fit it.
     pub fn resize(&mut self, width: u32, height: u32) {
         (self.screen.width, self.screen.height) = (width, height);
@@ -78,12 +144,14 @@ impl Show {
 
     /// Move the animation on by `seconds`.
     pub fn advance(&mut self, device: &wgpu::Device, seconds: f64) {
+        self.pace.frame(seconds, self.moving_pipes());
         if !self.current.advance(seconds) {
             return;
         }
         // If the next maze is not ready, keep showing this one.
         if let Ok(round) = self.next.try_recv() {
-            self.next = Self::following(&round.recipe, self.screen, self.choices, self.limit);
+            let choices = self.opening.pop_front().unwrap_or(self.choices);
+            self.next = Self::following(&round.recipe, self.screen, choices, self.limit);
             self.view.set_maze(device, &round.cells, &round.recipe);
             self.current = round;
         }
@@ -97,7 +165,10 @@ impl Show {
         target: &wgpu::TextureView,
         screen: (u32, u32),
     ) {
-        let camera = self.current.camera(screen);
-        self.view.draw(queue, encoder, target, screen, camera, &mut self.current.cells);
+        let scale = self.drawing_scale();
+        let shrink = |pixels: u32| ((pixels as f32 * scale).round() as u32).max(1);
+        let size = (shrink(screen.0), shrink(screen.1));
+        let camera = self.current.camera(size);
+        self.view.draw(queue, encoder, target, screen, size, camera, &mut self.current.cells);
     }
 }

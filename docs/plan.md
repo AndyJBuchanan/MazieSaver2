@@ -17,7 +17,7 @@ combination for every maze.
 | Generation | Animated, or instant; even odds | Round 2 |
 | View | Whole maze 7 times in 8, zoomed and following 1 in 8 | Round 3 |
 | Layout | Current, or as the web version; even odds | Round 2 |
-| Dimension | 2D or 3D | Round 4 |
+| Dimension | Pipes 3D, the rest 2D | Round 4 |
 
 Later candidates: circuit board, beads and raised block tiles; surface textures,
 for larger cells and 3D; dead-end filling and other solvers; other cell shapes.
@@ -588,7 +588,11 @@ Pipes only. Watched and accepted: no difference in looks can be seen.
 
 ### Overhead 3D pipes for whole-maze rounds (proposed 1 December 2026)
 
-Steps 1 and 2 agreed 1 December 2026; steps 3 and 4 are the outline.
+Steps 1 to 3 agreed 1 December 2026; step 4 is the outline.
+
+Agreed for step 3: pipes are 3D on every Mac, without waiting for a way to tell
+what a machine can manage. When there is one, a machine that is to have no 3D
+gets no pipes at all, rather than flat ones.
 
 Aim: whole-maze pipe rounds drawn in 3D, seen straight overhead, so that 3D
 pipes can replace 2D ones.
@@ -647,6 +651,106 @@ no more 2D pipes.
   24 pixel cells, 14.5 at 32, 12.3 at 40 and 9.3 at 56; flat 0.7.
 - A still at preview size (300x190, 12 pixel cells) reads well, more clearly
   than flat.
+
+### Overhead 3D pipes, step 3: as built (1 December 2026)
+
+- Pipes are 3D unless `--dimension 2d` is given, whole and followed, in the app
+  and the screensaver. How often anything is picked is unchanged.
+- 45 pictures match the step 1 build: other styles flat, forced flat pipes,
+  forced 3D in each style, and pipes with no dimension given against the same
+  asked for in 3D.
+- The benchmark's first table stays flat, with a new line for 3D pipes over the
+  whole maze at 24 pixel cells: 25.8 ms a frame at 3840x2160, one run. So a
+  screen of that size may not hold 60 frames a second on this Mac; not watched.
+
+### Overhead 3D pipes, step 4: screensaver (1 December 2026)
+
+The small preview is not yet looked at. A temporary build showed one flat walls
+maze, then only whole-maze pipes with 24 pixel cells.
+
+- Apple's host, M5, 2940x1912, one run of 128 s of pipes: median 52 frames a
+  second; 58 to 60 in 14 s, 50 to 57 in 92 s, 45 to 49 in 10 s, 41 to 44 in
+  12 s. Lower than the window's steady 60; why is not known. Log reads made
+  during the run may have cost some of it. No stutter seen.
+- First showing of 3D pipes: one pause of 348 ms. A later run had no pause of
+  100 ms or more.
+
+### Timings from other Macs (agreed 1 December 2026)
+
+Every figure so far is from one M5, and pipes are now 3D everywhere. A packaged
+timing mode (see the README) is to be run on Andy's other machines: M2 Mac
+Studio, M1 Max MacBook Pro, M2 MacBook Air and a 2019 or 2020 Intel iMac. A Dell
+XPS (Windows, never yet built) may follow. It times a window, not the
+screensaver, which has run slower than the window here.
+
+Results (1 December 2026, reports in `docs/perf`), frames a second in a window:
+
+| Machine, screen | Flat walls | Pipes whole, small | Pipes whole, large | Pipes followed |
+|---|---|---|---|---|
+| M5, 2940x1846 | 60 | 60 | 60 | 60 |
+| M1 Max, 3456x2168, 120 Hz | 120 | 24 | 56 | 76 |
+| M2 Max, 5120x2880 | 60 | 12 | 31 | 54 |
+| M2 (Air), 2940x1846 | 60 | 11 | 29 | 33 |
+| iMac19,1, Radeon Pro 580X, 5120x2880 | 60 | 12 | 13 | 10 |
+
+The iMac was overheating with its fan on full, and has long been a problem
+machine: a hot, throttled worst case. A cold run is to come.
+
+So of these only the M5 keeps small-cell whole-maze 3D pipes above 30.
+
+### Redrawing only what changes: trial (1 December 2026)
+
+Agreed: at most two rounds of testing on the other machines. Round 1 is a timing
+app comparing the following; round 2 is the finished screensaver.
+
+- While a 3D pipes view is still, the picture is kept and only the patches which
+  look at changed cells are redrawn (`picture.rs`). A cell's tubes stay inside
+  it and a pixel only tries the cells its ray passes over, so this is exact.
+- Also drawing smaller than the screen and enlarging: at the panel's own size
+  (macOS often draws larger and shrinks) and at half.
+- Both are off unless asked for (`Show::set_keep`, `set_scale`): the app's
+  normal drawing and the screensaver are unchanged (30 pictures compared).
+- No pixel differed from a full redraw in five rounds, compared every 20 frames,
+  one of them followed and one at 2940x1846.
+- M5, short windowed trial, off screen: whole maze at 24 pixel cells fell from
+  11.6 to 1.7 ms a frame, building and clearing held 60 in a window.
+
+Round 1 results (reports in `docs/perf/round1`), frames a second in a window.
+No wrong pictures were seen.
+
+| Machine | Whole small, full redraw | Only changes | Whole large, full | Only changes | Followed | Followed, half size |
+|---|---|---|---|---|---|---|
+| M5 | 60 | 60 | 60 | 60 | 60 | 60 |
+| M1 Max (120 Hz) | 24 | 120 | 56 | 120 | 77 | 120 |
+| M2 Max | 12 | 60 | 31 | 60 | 54 | 60 |
+| M2 | 11 | 60 | 29 | 60 | 34 | 60 |
+| iMac19,1 | 12 | 60 | 14 | 60 | 11 | 39 |
+
+- With only changes redrawn, building and clearing held 60 or better on all
+  five. Each new maze still costs one full draw: gaps of up to about 0.1 s.
+- Panel size: followed went from 54 to 60 on the M2 Max and 34 to 39 on the M2.
+  The panel's size was not found on the Intel iMac.
+- The iMac, started "cold" at 69 degrees, gave nearly the same times as when
+  hot, and did not slow during the run. So heat does not explain it.
+
+### After round 1: as built (1 December 2026)
+
+Agreed: redraw only what changes always; half size for followed pipes on slow
+machines; no drawing at panel size.
+
+- A moving 3D pipes view under 28 frames a second over 2 s (after its first
+  second) is drawn at half size from then on (`slow.rs`). Each screen judges for
+  itself, afresh each time the screensaver starts. `--assume-slow` forces it.
+- The screensaver is universal (macOS 13 or later) and logs its frame rates.
+- The timing app no longer has the panel size cases.
+- 36 pictures match the step 3 build; redrawing only changes matched full
+  redraws in three more rounds. The Intel half loaded
+  and drew under Rosetta; not yet on an Intel Mac. Not run: the automatic switch to half size on a slow machine (tested as arithmetic).
+
+Round 2: the `tour` build (`build/MazieRound2.zip`) on each machine. M5, Apple's
+host, 2940x1912, about 6 minutes: 60 frames a second in every phase, 2 minutes of
+followed pipes included. Longest gap 93 ms in the first second, then 19 ms. The
+other machines are to come.
 
 ## Round 1, as built
 
