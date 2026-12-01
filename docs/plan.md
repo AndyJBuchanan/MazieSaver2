@@ -457,6 +457,51 @@ two-minute window run; cause not looked into.
   twice 58, and 52 to 57 in the first three. Little room is left for collars.
 - Walls, lines and caves are no slower, and the 56 pictures are unchanged.
 
+### Step 3b, part 3: collars on dead ends, as built (1 December 2026)
+
+Watched in a window; see the feedback below.
+
+- Each dead end stops in a collar of the flat one's width and depth, its end
+  face darker. No joint collars (never asked for), so the entrance and exit
+  openings are plain.
+- Followed route at 3840x2160, 12 alternating rounds: pipes 32.0 ms a frame
+  close up and 33.2 on the whole maze, against 26.5 and 27.1 without collars
+  (20 to 22% slower). Why so much is not known. Working out the dead end's
+  direction once a cell made it worse, and was dropped.
+- Over 12 pictures at 2940x1912, 362 pixels were unlike a finely stepped
+  reference (75 without collars). The worst place looked at is a collar's inner
+  face seen almost edge on, a line drawn a little heavier. No holes seen.
+- Window at 2940x1846, watched later. A 39x24 maze (every step) was mostly 60
+  frames a second, with about 8 s at 56 to 58. A 79x49 one (route, seed
+  1796094719813715001) was at 47 to 55 for most of about 24 s, early in the
+  round, then 60. Which stage that is has not been checked.
+
+### Feedback on 3D pipes (1 December 2026)
+
+- No missed pixels noticed in practice.
+- 3D pipes are far better than 2D ones. Wanted: never pick 2D pipes on a system
+  that can handle 3D pipes. See below for what has since been decided.
+
+### 3D in the screensaver: tested (1 December 2026)
+
+A temporary build forced 3D pipes on the slow maze (seed 1796094719813715001)
+in Apple's host, Apple M5, 2940x1912. Passed; the normal build is installed
+again.
+
+- Mostly 44 to 59 frames a second over about 10 minutes, lowest about 38 for
+  some 20 s. Much like the window, so window tests can stand as the baseline.
+- Startup 302 ms the first time, then 11 to 13 ms.
+- Gaps between frames up to 35 ms, except one of 1 s near the end of the first
+  run; cause unknown.
+- Each run was a new process, and none was left running afterwards.
+- The System Settings preview works (Andy; the test runs did not open it).
+- Not tested: other 3D styles.
+
+Agreed order from here: neon in 3D, then speed again (30 frames a second is
+acceptable; many machines are much slower than this one), and for pipes in
+whole-maze rounds, 3D seen straight overhead. Only pipes are to lose their 2D
+version. How to tell whether a machine can manage is deferred.
+
 ## Round 1, as built
 
 Done: first commit, recipes and sequencer, renderer rework, random cell size,

@@ -28,6 +28,8 @@ const TUBE_STEPS: i32 = 48;
 // The height of a pipe's centre line: as high as a collar is wide, for collars
 // to rest on the ground.
 const AXIS: f32 = COLLAR;
+// A collar's end face is this much darker, to read as a cap.
+const CAP_FACE: f32 = 0.72;
 // Toward the light on pipes: south west and above.
 const TUBE_LIGHT: vec3<f32> = vec3<f32>(-0.32, 0.55, 0.77);
 // The floor, and the foot of a wall, darken by up to this near where they meet,
@@ -185,22 +187,33 @@ fn pipe_line(q: vec2<f32>, open: u32) -> f32 {
     return min(line.x, line.y);
 }
 
+// At a dead end, how far `q` is from the middle of the cell towards the open
+// side.
+fn dead_end_along(q: vec2<f32>, open: u32) -> f32 {
+    switch open {
+        case RIGHT: { return q.x; }
+        case TOP: { return -q.y; }
+        case BOTTOM: { return q.y; }
+        default: { return -q.x; }
+    }
+}
+
 // The distance to the pipes of a cell. They run on past its edges, so that
 // there is no seam between neighbours.
 fn pipe_distance(q: vec2<f32>, z: f32, open: u32) -> f32 {
-    var d = length(vec2<f32>(pipe_line(q, open), z - AXIS)) - PIPE;
-    // A dead end is cut off flat in the middle of its cell.
-    if (countOneBits(open) == 1u) {
-        var along = -q.x;
-        switch open {
-            case RIGHT: { along = q.x; }
-            case TOP: { along = -q.y; }
-            case BOTTOM: { along = q.y; }
-            default: {}
-        }
-        d = max(d, -along);
+    let from_axis = length(vec2<f32>(pipe_line(q, open), z - AXIS));
+    let tube = from_axis - PIPE;
+    if (countOneBits(open) != 1u) {
+        return tube;
     }
-    return d;
+    // A dead end stops in the middle of its cell, in a collar like the flat
+    // one: wider than the pipe, flat faced, and lying just beyond the middle.
+    let along = dead_end_along(q, open);
+    let off = abs(select(q.x, q.y, open <= RIGHT));
+    let round = length(vec2<f32>(off, z - AXIS)) - COLLAR;
+    let ends = max(-END_DEPTH - along, along);
+    let collar = length(max(vec2<f32>(round, ends), vec2<f32>(0.0))) + min(max(round, ends), 0.0);
+    return min(max(tube, -along), collar);
 }
 
 // The way a pipe faces at a point: the way its distance grows.
@@ -224,8 +237,12 @@ fn pipe_colour(p: vec3<f32>, c: vec2<i32>, dir: vec3<f32>) -> vec3<f32> {
     let reached = (value & REACHED) != 0u;
     let plain = unvisited_colour(reached, f32(texel.g) / 255.0, view.idle.rgb);
     let base = state_colour(state_at(c, f, value), plain);
-    let n = pipe_normal(p.xy - vec2<f32>(c) - 0.5, p.z, value & 15u);
-    let lit = 0.22 + 0.78 * max(dot(n, TUBE_LIGHT), 0.0);
+    let q = p.xy - vec2<f32>(c) - 0.5;
+    let n = pipe_normal(q, p.z, value & 15u);
+    var lit = 0.22 + 0.78 * max(dot(n, TUBE_LIGHT), 0.0);
+    if (countOneBits(value & 15u) == 1u && dead_end_along(q, value & 15u) < 0.002 - END_DEPTH) {
+        lit *= CAP_FACE;
+    }
     // A soft highlight, to show that it is round.
     let shine = pow(max(dot(n, normalize(TUBE_LIGHT - dir)), 0.0), 24.0);
     return base * lit + vec3<f32>(0.22 * shine);
