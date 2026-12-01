@@ -25,6 +25,7 @@ struct View {
                             // pixels, wall height in cells
     eye: vec4<f32>,         // 3D: point looked at in cells, sine and cosine of
                             // the tilt
+    turn: vec4<f32>,        // 3D: sine and cosine of the turn
 }
 
 @group(0) @binding(0) var<uniform> view: View;

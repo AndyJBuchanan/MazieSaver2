@@ -2,7 +2,7 @@
 //! moving in before the solve and back out after it if it follows. It keeps the cell data up to date for
 //! the renderer. No GPU calls.
 
-use crate::camera::{TILT, Track, between};
+use crate::camera::{TILT, TURN, Track, between, whole_solid};
 use crate::pace::Timetable;
 use crate::recipe::{
     Dimension, Recipe, Solve, View, build_seconds, route_seconds, solve_seconds, trace_seconds,
@@ -28,6 +28,14 @@ const RETURN_SECONDS: f64 = 3.0;
 /// How long the answer stays up, after an animated solve and when only shown.
 const HOLD_SECONDS: f64 = 2.0;
 const SHOWN_SECONDS: f64 = 4.0;
+/// How many cells of track each way the 3D view looks over to choose its turn.
+/// A search keeps doubling back, so it looks much further.
+const ROUTE_TURN_WINDOW: f64 = 16.0;
+const SEARCH_TURN_WINDOW: f64 = 40.0;
+/// The turn is also averaged over this long each way, so that it swings no
+/// faster than the full turn either way in this time, however fast the head.
+const TURN_SECONDS: f64 = 3.0;
+const TURN_SAMPLES: usize = 48;
 
 /// The parts of a round, in order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -326,30 +334,41 @@ impl Playback {
 
     /// Where the camera is now.
     pub fn camera(&self, screen: (u32, u32)) -> Camera {
-        let camera = self.upright_camera(screen);
-        match self.recipe.dimension {
-            Dimension::Flat => camera,
-            // A fixed lean for now, even on the whole maze.
-            Dimension::Solid => Camera { tilt: TILT, snap: false, ..camera },
-        }
-    }
-
-    /// The same looking straight down.
-    fn upright_camera(&self, screen: (u32, u32)) -> Camera {
         let maze = (self.cells.width, self.cells.height);
-        let whole = Camera::whole(maze, screen);
+        let solid = self.recipe.dimension == Dimension::Solid;
+        // In 3D the whole maze is seen from straight overhead; the view leans
+        // and turns only as it closes in.
+        let whole = if solid { whole_solid(maze, screen) } else { Camera::whole(maze, screen) };
         let Some(track) = &self.track else { return whole };
         // The view this far through the solve. The head's tip is half a cell
         // behind its cell's place on the track.
+        let seconds = match &self.timetable {
+            Some(timetable) => timetable.seconds(),
+            None => route_seconds(self.route_cells(), self.recipe.view),
+        };
+        // How far along the track the head is, this long into the solve.
+        let position_at = |time: f64| match &self.timetable {
+            Some(timetable) => timetable.position(time.clamp(0.0, seconds)),
+            None => (time / seconds).clamp(0.0, 1.0) * track.len() as f64,
+        };
         let at = |progress: f64| {
-            let (position, pull) = match &self.timetable {
-                Some(timetable) => {
-                    let time = progress * timetable.seconds();
-                    (timetable.position(time), timetable.pull(time))
-                }
-                None => (progress * track.len() as f64, 1.0),
+            let time = progress * seconds;
+            let position = position_at(time);
+            let pull = self.timetable.as_ref().map_or(1.0, |timetable| timetable.pull(time));
+            let camera = track.follow(position - 0.5, pull, maze, screen);
+            if !solid {
+                return camera;
+            }
+            let window = match self.recipe.solve {
+                Solve::Every => SEARCH_TURN_WINDOW,
+                _ => ROUTE_TURN_WINDOW,
             };
-            track.follow(position - 0.5, pull, maze, screen)
+            let turns = (0..TURN_SAMPLES).map(|k| {
+                let ahead = ((k as f64 + 0.5) / TURN_SAMPLES as f64 * 2.0 - 1.0) * TURN_SECONDS;
+                track.turn(position_at(time + ahead) - 0.5, window)
+            });
+            let yaw = turns.sum::<f32>() / TURN_SAMPLES as f32;
+            Camera { tilt: TILT, yaw: yaw.clamp(-TURN, TURN), ..camera }
         };
         let progress = (self.time / self.length()).min(1.0);
         match self.phase {
@@ -792,6 +811,45 @@ mod tests {
                     }
                 }
             }
+        }
+    }
+
+    #[test]
+    fn solid_view_leans_and_turns_only_while_close() {
+        for solve in [Solve::Route, Solve::Every] {
+            let size = if solve == Solve::Every { (40, 25) } else { (WIDTH, HEIGHT) };
+            let (mut turned, mut fastest) = (0.0f32, 0.0f32);
+            let (mut total, mut frames) = (0.0f32, 0);
+            for seed in 1..=8 {
+                let (_, mut playback) = sized(size, false, solve, View::Follow, Layout::Web, seed);
+                playback.recipe.dimension = Dimension::Solid;
+                let mut last = playback.camera(SCREEN);
+                assert_eq!((last.tilt, last.yaw), (0.0, 0.0));
+                while !playback.advance(FRAME) {
+                    let camera = playback.camera(SCREEN);
+                    match playback.phase {
+                        Phase::Solve => assert_eq!(camera.tilt, TILT),
+                        Phase::Trace | Phase::Hold => {
+                            assert_eq!((camera.tilt, camera.yaw), (0.0, 0.0));
+                        }
+                        _ => assert!((0.0..=TILT).contains(&camera.tilt)),
+                    }
+                    assert!(camera.yaw.abs() <= TURN);
+                    turned = turned.max(camera.yaw.abs());
+                    if playback.phase == Phase::Solve {
+                        (total, frames) = (total + camera.yaw.abs(), frames + 1);
+                    }
+                    fastest = fastest.max((camera.yaw - last.yaw).abs() / FRAME as f32);
+                    last = camera;
+                }
+            }
+            let (turned, fastest) = (turned.to_degrees(), fastest.to_degrees());
+            let typical = (total / frames as f32).to_degrees();
+            println!(
+                "{}: turns up to {turned:.0} degrees ({typical:.0} on average), {fastest:.1} a second",
+                solve.name()
+            );
+            assert!(turned > 5.0 && fastest < 17.0, "{turned} {fastest}");
         }
     }
 

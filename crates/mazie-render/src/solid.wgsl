@@ -14,6 +14,11 @@
 // Toward the light, from the south west: south faces are seen most.
 const LIGHT: vec2<f32> = vec2<f32>(-0.5, 0.866);
 const MAX_CELLS: i32 = 8;
+// The floor, and the foot of a wall, darken by up to this near where they meet,
+// over this far: in cells on the floor, as a share of the height up a wall.
+const SHADE: f32 = 0.4;
+const FLOOR_SHADE_REACH: f32 = 0.18;
+const WALL_SHADE_REACH: f32 = 0.7;
 
 // The cell of the maze nearest to `c`.
 fn nearest(c: vec2<i32>) -> vec2<i32> {
@@ -62,6 +67,24 @@ fn along_passages(c: vec2<i32>, open: u32, origin: vec2<f32>, way: vec2<f32>, st
     return run;
 }
 
+// The distance from a point in a cell's passages to the nearest wall: a closed
+// side, or the pillar left at a corner. `q` is from the middle of the cell.
+fn wall_distance(q: vec2<f32>, open: u32) -> f32 {
+    let h = 0.5 - view.inset;
+    var d = length(max(vec2<f32>(h) - abs(q), vec2<f32>(0.0)));
+    if ((open & LEFT) == 0u) { d = min(d, h + q.x); }
+    if ((open & RIGHT) == 0u) { d = min(d, h - q.x); }
+    if ((open & TOP) == 0u) { d = min(d, h + q.y); }
+    if ((open & BOTTOM) == 0u) { d = min(d, h - q.y); }
+    return max(d, 0.0);
+}
+
+// How light a surface is this far from where wall meets floor.
+fn open_to_light(distance: f32, reach: f32) -> f32 {
+    let t = 1.0 - clamp(distance / reach, 0.0, 1.0);
+    return 1.0 - SHADE * t * t;
+}
+
 fn solid_floor(p: vec2<f32>) -> vec3<f32> {
     let c = nearest(vec2<i32>(floor(p)));
     let texel = textureLoad(cells, c, 0);
@@ -69,7 +92,9 @@ fn solid_floor(p: vec2<f32>) -> vec3<f32> {
     let f = clamp(p - vec2<f32>(c), vec2<f32>(0.0), vec2<f32>(1.0));
     let reached = (value & REACHED) != 0u;
     let plain = unvisited_colour(reached, f32(texel.g) / 255.0, view.floor_colour.rgb);
-    return floor_colour_at(c, f - 0.5, value & 15u, state_at(c, f, value), plain, 0.5 - view.inset);
+    let colour = floor_colour_at(c, f - 0.5, value & 15u, state_at(c, f, value), plain, 0.5 - view.inset);
+    let q = p - vec2<f32>(c) - 0.5;
+    return colour * open_to_light(wall_distance(q, value & 15u), FLOOR_SHADE_REACH);
 }
 
 fn side_colour(normal: vec2<f32>) -> vec3<f32> {
@@ -117,7 +142,8 @@ fn trace(origin: vec3<f32>, dir: vec3<f32>) -> vec3<f32> {
             if (run.reach <= top) {
                 return view.wall.rgb;
             }
-            return side_colour(run.normal);
+            let up = origin.z + dir.z * run.reach;
+            return side_colour(run.normal) * open_to_light(up, WALL_SHADE_REACH * view.lens.w);
         }
         t = exit;
         if (exit >= end) {
@@ -150,10 +176,12 @@ fn look(pixel: vec2<f32>) -> vec3<f32> {
     let focal = view.lens.z;
     // Far enough back that a cell at the point looked at is `cell_px` pixels.
     let back = focal / view.cell_px;
-    let origin = vec3<f32>(view.eye.x, view.eye.y + back * sine, back * cosine);
-    let forward = vec3<f32>(0.0, -sine, -cosine);
-    let right = vec3<f32>(1.0, 0.0, 0.0);
-    let down = vec3<f32>(0.0, cosine, -sine);
+    // The way the view faces along the floor: north when not turned.
+    let ahead = vec2<f32>(view.turn.x, -view.turn.y);
+    let forward = vec3<f32>(ahead * sine, -cosine);
+    let right = vec3<f32>(view.turn.y, view.turn.x, 0.0);
+    let down = vec3<f32>(-ahead * cosine, -sine);
+    let origin = vec3<f32>(view.eye.xy, 0.0) - forward * back;
     let from_middle = pixel - view.lens.xy * 0.5;
     let dir = normalize(forward * focal + right * from_middle.x + down * from_middle.y);
     return trace(origin, dir);

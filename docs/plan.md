@@ -325,7 +325,7 @@ No Pi work; the sequencer can leave 3D out there if it is too heavy.
 
 ### Step 1: as built (1 December 2026)
 
-Built; not yet watched or accepted.
+Watched; its faults were dealt with in step 1b.
 
 - `solid.wgsl` is joined to `maze.wgsl` as one module, so it uses the same
   `square_shape`, floor colouring and head. The 2D pictures are unchanged (15
@@ -358,7 +358,7 @@ Agreed:
 - Step 2 gains a gentle turn of the camera towards the way of travel, at most 20
   degrees, smoothed over many cells. It uncovers little floor; it is for depth.
 
-Built, to be watched:
+Built:
 
 - Proportions as above. The lean is 25 degrees, picked from the pictures.
 - Square walls are no longer found by stepping along the ray: their passages are
@@ -367,6 +367,25 @@ Built, to be watched:
 - Followed route at 3840x2160, best of five: 11.0 ms a frame (was 12.6).
 - Caves and tubes (step 3) will still need stepping, so check them for the same
   missed pixels.
+
+### Step 2: as built (1 December 2026)
+
+Watched and accepted (a route run, steady at 60 frames a second).
+
+- The whole maze is seen straight overhead, with a cell of room for the outer
+  walls. The lean (25 degrees) and the turn come in with the zoom and go out
+  with the return.
+- The turn is towards the eastward part of the way travelled, up to 20 degrees,
+  looking 16 cells of track each way (40 in a search) and averaged over 3 s each
+  way. Measured on 8 mazes each: route up to 19 degrees, 8 on average, at most
+  10 degrees a second; search up to 17, 6 on average, 8 a second.
+- Floor and wall feet darken where they meet; faces are lit by which way they
+  look. No cast shadows.
+- `--dimension 3d` now picks every step or route, half each.
+- Followed route at 3840x2160, best of five: 9.4 ms a frame. A full screen
+  window held 60 frames a second after its first second, which was sometimes
+  slow (17 to 20 frames); cause not looked into.
+- The turned view shows more black near the maze's edges.
 
 ## Round 1, as built
 

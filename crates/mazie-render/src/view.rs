@@ -2,7 +2,7 @@
 
 use crate::{Dimension, Recipe, Style, playback::Cells};
 
-const UNIFORM_FLOATS: usize = 52;
+const UNIFORM_FLOATS: usize = 56;
 
 /// The 3D view's vertical field of view, in radians (40 degrees).
 const FIELD_OF_VIEW: f32 = 0.698;
@@ -30,6 +30,8 @@ pub struct Camera {
     /// How far the view leans from straight down, in radians. Only 3D drawing
     /// leans; `cell_px` is then the scale at the centre.
     pub tilt: f32,
+    /// How far the 3D view is turned from north up, in radians, towards east.
+    pub yaw: f32,
 }
 
 impl Camera {
@@ -38,7 +40,7 @@ impl Camera {
         let fit = (screen.0 as f32 / maze.0 as f32).min(screen.1 as f32 / maze.1 as f32);
         // Whole pixels per cell keeps walls even; smaller than that, just fit.
         let cell_px = if fit >= 1.0 { fit.floor() } else { fit };
-        Camera { centre: [maze.0 as f32 * 0.5, maze.1 as f32 * 0.5], cell_px, snap: true, tilt: 0.0 }
+        Camera { centre: [maze.0 as f32 * 0.5, maze.1 as f32 * 0.5], cell_px, snap: true, tilt: 0.0, yaw: 0.0 }
     }
 }
 
@@ -269,6 +271,8 @@ impl MazeView {
         data[44..48].copy_from_slice(&[screen.0 as f32, screen.1 as f32, focal, height]);
         let (sin, cos) = camera.tilt.sin_cos();
         data[48..52].copy_from_slice(&[camera.centre[0], camera.centre[1], sin, cos]);
+        let (sin, cos) = camera.yaw.sin_cos();
+        data[52..54].copy_from_slice(&[sin, cos]);
         data
     }
 }

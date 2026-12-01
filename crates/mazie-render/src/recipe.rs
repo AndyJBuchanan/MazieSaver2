@@ -167,8 +167,8 @@ pub struct Choices {
     /// Picked at random only on a large enough screen, with no cell size given.
     pub view: Option<View>,
     pub layout: Option<Layout>,
-    /// Flat unless given. In 3D the style, view and solve default to what has
-    /// been tried: walls, following the route.
+    /// Flat unless given. In 3D the style and view default to what has been
+    /// tried: walls, followed.
     pub dimension: Option<Dimension>,
 }
 
@@ -206,7 +206,6 @@ impl Recipe {
             Dimension::Solid => Choices {
                 style: choices.style.or(Some(Style::Walls)),
                 view: choices.view.or(Some(View::Follow)),
-                solve: choices.solve.or(Some(Solve::Route)),
                 ..choices
             },
         };
@@ -565,13 +564,14 @@ mod tests {
             previous = Some(r);
         }
         let choices = Choices { dimension: Some(Dimension::Solid), ..Default::default() };
+        let mut every = 0;
         for seed in 0..100 {
             let r = Recipe::pick(seed, SCREEN, choices, None);
-            assert_eq!(
-                (r.dimension, r.style, r.view, r.solve),
-                (Dimension::Solid, Style::Walls, View::Follow, Solve::Route)
-            );
+            assert_eq!((r.dimension, r.style, r.view), (Dimension::Solid, Style::Walls, View::Follow));
+            assert_ne!(r.solve, Solve::Shown);
+            every += (r.solve == Solve::Every) as u32;
         }
+        assert!((30..70).contains(&every), "{every}");
     }
 
     #[test]

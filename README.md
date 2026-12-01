@@ -52,7 +52,7 @@ Anything not chosen is random:
 | `--solve` | `every`, `route`, `shown` |
 | `--view` | `whole`, `follow` (not with `--solve shown`). Whole if only `--cell` is given |
 | `--layout` | `current`, `web` |
-| `--dimension` | `2d`, `3d` (a trial: walls only, following; `2d` unless given) |
+| `--dimension` | `2d`, `3d` (a trial: walls only, followed; `2d` unless given) |
 | `--seed` | Number of the first maze |
 
 The window prints each maze's recipe; give the same values to see it again.
