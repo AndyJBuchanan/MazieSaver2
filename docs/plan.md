@@ -524,6 +524,35 @@ Chosen by watching four versions in a window.
   chosen one then did so over three mazes and part of a fourth, with builds and
   both ways of solving.
 
+### Speed, part 1: four rays on edges only (1 December 2026)
+
+Pipes only. Watched and accepted: any jagged edges or shimmer are not
+perceptible.
+
+- Window at 2940x1846, slow maze: dips to 51 to 59 frames a second in the first
+  ten seconds or so, as before, then 60 almost throughout the following (the old
+  build dipped to 55 to 59 repeatedly). Seen in two runs of the new build.
+
+- Baseline, slow maze (seed 1796094719813715001), window at 2940x1846: mostly
+  53 to 60 frames a second with vsync. Off screen the whole-maze stages are the
+  slowest (23 to 28 ms a frame), following 17 to 23 ms. The window runs a
+  quarter to a third faster than off screen; cause unknown.
+- A first pass casts one ray a pixel into a picture of its own. A second keeps
+  each pixel like its neighbours (within 16 levels), and casts four rays for the
+  rest. Following, about 6% of pixels are on an edge; whole maze, about 24%.
+- Followed route at 3840x2160, 4 alternating rounds: 32.6 to 36.1 ms a frame
+  before, 20.1 to 21.1 after.
+- Slow maze at 2940x1846, 5 rounds: following about a third faster, the whole
+  maze only about 8%.
+- Less than the two thirds hoped for. The two passes with no edges at all take
+  under a third of the old time, so the edge pixels are dear. Probably the GPU
+  works on pixels in groups, and a group waits for its edge pixels: at 6% of
+  pixels, 18% of 8x4 blocks hold one.
+- Against the old pictures (9 at 2940x1846), 166 to 1343 pixels differ by more
+  than 8 levels, and at most 165 by more than 40.
+- The other styles' pictures are unchanged (18 compared).
+- Pipes now need two pipelines, so the first showing may pause twice as long.
+
 ## Round 1, as built
 
 Done: first commit, recipes and sequencer, renderer rework, random cell size,

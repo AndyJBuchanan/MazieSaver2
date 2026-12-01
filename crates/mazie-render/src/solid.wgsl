@@ -461,11 +461,48 @@ fn look(pixel: vec2<f32>) -> vec3<f32> {
 }
 
 // Four rays a pixel, set at a slant, to smooth the edges.
+fn four_rays(pixel: vec2<f32>) -> vec3<f32> {
+    var sum = look(pixel + vec2<f32>(-0.125, -0.375));
+    sum += look(pixel + vec2<f32>(0.375, -0.125));
+    sum += look(pixel + vec2<f32>(0.125, 0.375));
+    sum += look(pixel + vec2<f32>(-0.375, 0.125));
+    return sum * 0.25;
+}
+
 @fragment
 fn fs_solid(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
-    var sum = look(pos.xy + vec2<f32>(-0.125, -0.375));
-    sum += look(pos.xy + vec2<f32>(0.375, -0.125));
-    sum += look(pos.xy + vec2<f32>(0.125, 0.375));
-    sum += look(pos.xy + vec2<f32>(-0.375, 0.125));
-    return vec4<f32>(sum * 0.25, 1.0);
+    return vec4<f32>(four_rays(pos.xy), 1.0);
+}
+
+// Some types are instead drawn in two passes, to cast four rays only where they
+// show: first one ray a pixel into a picture of its own, then that picture,
+// with four rays for the pixels on an edge.
+
+@fragment
+fn fs_one(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
+    return vec4<f32>(look(pos.xy), 1.0);
+}
+
+@group(1) @binding(0) var first: texture_2d<f32>;
+
+// A pixel is on an edge if one next to it differs by more than this in red,
+// green or blue.
+const EDGE: f32 = 16.0 / 255.0;
+
+@fragment
+fn fs_edges(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
+    let at = vec2<i32>(pos.xy);
+    let last = vec2<i32>(textureDimensions(first)) - 1;
+    let middle = textureLoad(first, at, 0).rgb;
+    var most = vec3<f32>(0.0);
+    for (var y = -1; y <= 1; y++) {
+        for (var x = -1; x <= 1; x++) {
+            let near = textureLoad(first, clamp(at + vec2<i32>(x, y), vec2<i32>(0), last), 0).rgb;
+            most = max(most, abs(near - middle));
+        }
+    }
+    if (max(most.x, max(most.y, most.z)) > EDGE) {
+        return vec4<f32>(four_rays(pos.xy), 1.0);
+    }
+    return vec4<f32>(middle, 1.0);
 }

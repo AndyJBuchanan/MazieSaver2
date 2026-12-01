@@ -70,19 +70,42 @@ impl Camera {
     }
 }
 
-/// Makes the pipelines: the flat one at the start, and a 3D one for each tile
+/// Whether a 3D tile type casts four rays only for the pixels on an edge, which
+/// takes two passes.
+fn smooths_edges(style: Style) -> bool {
+    style == Style::Pipes
+}
+
+/// How a 3D tile type is drawn.
+enum Solid {
+    /// Four rays for every pixel.
+    Direct(wgpu::RenderPipeline),
+    /// One ray a pixel into a picture of its own, then that picture with four
+    /// rays on the edges.
+    Edges { one: wgpu::RenderPipeline, edges: wgpu::RenderPipeline },
+}
+
+/// Makes the pipelines: the flat one at the start, and those of each 3D tile
 /// type when it is first shown.
 struct Pipelines {
     shader: wgpu::ShaderModule,
     layout: wgpu::PipelineLayout,
+    /// With the first pass's picture too.
+    edge_layout: wgpu::PipelineLayout,
     format: wgpu::TextureFormat,
 }
 
 impl Pipelines {
-    fn make(&self, device: &wgpu::Device, fragment: &str, constants: &[(&str, f64)]) -> wgpu::RenderPipeline {
+    fn make(
+        &self,
+        device: &wgpu::Device,
+        layout: &wgpu::PipelineLayout,
+        fragment: &str,
+        constants: &[(&str, f64)],
+    ) -> wgpu::RenderPipeline {
         device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("maze"),
-            layout: Some(&self.layout),
+            layout: Some(layout),
             vertex: wgpu::VertexState {
                 module: &self.shader,
                 entry_point: Some("vs"),
@@ -102,13 +125,64 @@ impl Pipelines {
             cache: None,
         })
     }
+
+    fn solid(&self, device: &wgpu::Device, style: Style) -> Solid {
+        let constants = [("STYLE", style as u32 as f64)];
+        if smooths_edges(style) {
+            Solid::Edges {
+                one: self.make(device, &self.layout, "fs_one", &constants),
+                edges: self.make(device, &self.edge_layout, "fs_edges", &constants),
+            }
+        } else {
+            Solid::Direct(self.make(device, &self.layout, "fs_solid", &constants))
+        }
+    }
+}
+
+/// The first pass's picture, the size of the screen.
+struct First {
+    size: (u32, u32),
+    view: wgpu::TextureView,
+    bind_group: wgpu::BindGroup,
+}
+
+/// Draw the whole screen with one pipeline.
+fn pass(
+    encoder: &mut wgpu::CommandEncoder,
+    target: &wgpu::TextureView,
+    pipeline: &wgpu::RenderPipeline,
+    bind_groups: &[&wgpu::BindGroup],
+) {
+    let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+        label: Some("maze"),
+        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+            view: target,
+            depth_slice: None,
+            resolve_target: None,
+            ops: wgpu::Operations {
+                load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                store: wgpu::StoreOp::Store,
+            },
+        })],
+        ..Default::default()
+    });
+    pass.set_pipeline(pipeline);
+    for (i, bind_group) in bind_groups.iter().enumerate() {
+        pass.set_bind_group(i as u32, *bind_group, &[]);
+    }
+    pass.draw(0..3, 0..1);
 }
 
 pub struct MazeView {
+    /// Kept to make the first pass's picture when the screen size is known.
+    device: wgpu::Device,
     pipelines: Pipelines,
     flat: wgpu::RenderPipeline,
     /// 3D, by tile type.
-    solid: [Option<wgpu::RenderPipeline>; Style::ALL.len()],
+    solid: [Option<Solid>; Style::ALL.len()],
+    first_layout: wgpu::BindGroupLayout,
+    /// Present while a type drawn in two passes is shown.
+    first: Option<First>,
     layout: wgpu::BindGroupLayout,
     uniform: wgpu::Buffer,
     texture: wgpu::Texture,
@@ -151,8 +225,21 @@ impl MazeView {
             bind_group_layouts: &[Some(&layout)],
             immediate_size: 0,
         });
-        let pipelines = Pipelines { shader, layout: pipeline_layout, format };
-        let flat = pipelines.make(device, "fs", &[]);
+        let first_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("first pass"),
+            entries: &[entry(0, wgpu::BindingType::Texture {
+                sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                view_dimension: wgpu::TextureViewDimension::D2,
+                multisampled: false,
+            })],
+        });
+        let edge_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("edges"),
+            bind_group_layouts: &[Some(&layout), Some(&first_layout)],
+            immediate_size: 0,
+        });
+        let pipelines = Pipelines { shader, layout: pipeline_layout, edge_layout, format };
+        let flat = pipelines.make(device, &pipelines.layout, "fs", &[]);
         let uniform = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("view"),
             size: (UNIFORM_FLOATS * 4) as u64,
@@ -162,19 +249,30 @@ impl MazeView {
         let (width, height) = (cells.width, cells.height);
         let (texture, bind_group) = Self::cell_texture(device, &layout, &uniform, width, height);
         let solid = Default::default();
-        let mut view =
-            MazeView { pipelines, flat, solid, layout, uniform, texture, bind_group, width, height, recipe: *recipe };
+        let mut view = MazeView {
+            device: device.clone(),
+            pipelines,
+            flat,
+            solid,
+            first_layout,
+            first: None,
+            layout,
+            uniform,
+            texture,
+            bind_group,
+            width,
+            height,
+            recipe: *recipe,
+        };
         view.prepare_pipeline(device);
         view
     }
 
-    /// Make the pipeline the recipe needs, if there is none yet.
+    /// Make the pipelines the recipe needs, if there are none yet.
     fn prepare_pipeline(&mut self, device: &wgpu::Device) {
         if self.recipe.dimension == Dimension::Solid {
             let style = self.recipe.style;
-            self.solid[style as usize].get_or_insert_with(|| {
-                self.pipelines.make(device, "fs_solid", &[("STYLE", style as u32 as f64)])
-            });
+            self.solid[style as usize].get_or_insert_with(|| self.pipelines.solid(device, style));
         }
     }
 
@@ -224,6 +322,33 @@ impl MazeView {
         }
         self.recipe = *recipe;
         self.prepare_pipeline(device);
+        if recipe.dimension != Dimension::Solid || !smooths_edges(recipe.style) {
+            self.first = None;
+        }
+    }
+
+    /// Have a picture for the first pass, the size of the screen.
+    fn prepare_first(&mut self, size: (u32, u32)) {
+        if self.first.as_ref().is_some_and(|first| first.size == size) {
+            return;
+        }
+        let texture = self.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("first pass"),
+            size: wgpu::Extent3d { width: size.0, height: size.1, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: self.pipelines.format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        });
+        let view = texture.create_view(&Default::default());
+        let bind_group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("first pass"),
+            layout: &self.first_layout,
+            entries: &[wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&view) }],
+        });
+        self.first = Some(First { size, view, bind_group });
     }
 
     /// Send changed rows and draw into `target`.
@@ -262,27 +387,21 @@ impl MazeView {
         let bytes: Vec<u8> = data.iter().flat_map(|v| v.to_ne_bytes()).collect();
         queue.write_buffer(&self.uniform, 0, &bytes);
 
-        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-            label: Some("maze"),
-            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view: target,
-                depth_slice: None,
-                resolve_target: None,
-                ops: wgpu::Operations {
-                    load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
-                    store: wgpu::StoreOp::Store,
-                },
-            })],
-            ..Default::default()
-        });
-        pass.set_pipeline(match self.recipe.dimension {
-            Dimension::Flat => &self.flat,
-            Dimension::Solid => {
-                self.solid[self.recipe.style as usize].as_ref().expect("made with the recipe")
+        if self.recipe.dimension == Dimension::Flat {
+            pass(encoder, target, &self.flat, &[&self.bind_group]);
+            return;
+        }
+        if smooths_edges(self.recipe.style) {
+            self.prepare_first(screen);
+        }
+        match self.solid[self.recipe.style as usize].as_ref().expect("made with the recipe") {
+            Solid::Direct(pipeline) => pass(encoder, target, pipeline, &[&self.bind_group]),
+            Solid::Edges { one, edges } => {
+                let first = self.first.as_ref().expect("just made");
+                pass(encoder, &first.view, one, &[&self.bind_group]);
+                pass(encoder, target, edges, &[&self.bind_group, &first.bind_group]);
             }
-        });
-        pass.set_bind_group(0, &self.bind_group, &[]);
-        pass.draw(0..3, 0..1);
+        }
     }
 
     /// Laid out as `View` in the shader.
@@ -364,7 +483,7 @@ mod tests {
         Validator::new(ValidationFlags::all(), Capabilities::empty())
             .validate(&module)
             .unwrap_or_else(|e| panic!("{}", e.emit_to_string(SHADER)));
-        for name in ["vs", "fs", "fs_solid"] {
+        for name in ["vs", "fs", "fs_solid", "fs_one", "fs_edges"] {
             assert!(module.entry_points.iter().any(|e| e.name == name), "no {name}");
         }
         // `View` must match what `uniforms` sends.
