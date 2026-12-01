@@ -174,7 +174,7 @@ Apple M5, release build, `--bench`:
 | Clear: marks swept away row by row | 1.5 s | built instantly |
 | Solve | 6 to 90 s | solve only shown |
 | Trace: answer drawn back from the exit | 3 to 10 s, at 500 cells a second | solve only shown |
-| Hold | 4 s, or 8 s if only shown | never |
+| Hold | 2 s, or 4 s if only shown (first 4 s and 8 s: too long) | never |
 
 - `playback.rs` in `mazie-render` runs the phases and keeps the cell data; it has
   no GPU calls and is tested on its own.

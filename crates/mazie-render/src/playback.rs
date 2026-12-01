@@ -26,8 +26,8 @@ const STILL_SECONDS: f64 = 1.0;
 /// Its move back out.
 const RETURN_SECONDS: f64 = 3.0;
 /// How long the answer stays up, after an animated solve and when only shown.
-const HOLD_SECONDS: f64 = 4.0;
-const SHOWN_SECONDS: f64 = 8.0;
+const HOLD_SECONDS: f64 = 2.0;
+const SHOWN_SECONDS: f64 = 4.0;
 
 /// The parts of a round, in order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
