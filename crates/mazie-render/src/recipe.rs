@@ -130,7 +130,7 @@ impl View {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Dimension {
     Flat,
-    /// So far only walls, followed; never picked at random.
+    /// So far only followed, with no pipes or neon; never picked at random.
     Solid,
 }
 

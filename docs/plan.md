@@ -387,6 +387,41 @@ Watched and accepted (a route run, steady at 60 frames a second).
   slow (17 to 20 frames); cause not looked into.
 - The turned view shows more black near the maze's edges.
 
+### Step 3a: lines and caves, as built (1 December 2026)
+
+Watched and accepted; caves liked very much.
+
+- Lines: walls 0.1 of a cell thick and 0.35 high, found exactly as walls are.
+- Caves: rock outside `cave_shape`, flat topped, as high as walls would be. The
+  ray steps by the shape's distance. Over 12 pictures at 2940x1912, 161 pixels
+  were unlike a brute force version; the ones looked at were a face seen almost
+  edge on, drawn a fraction of a pixel wider. No holes seen.
+- Followed route at 3840x2160, best of five: walls 11.3 ms a frame, lines 12.5,
+  caves 12.8. The same build gave 9.4 for walls earlier the same day, so compare
+  only runs made together: alternating six runs each, walls are about 0.9 ms (7%)
+  slower than after step 2, probably from the added branches. Separate shaders
+  per style might win it back; not tried.
+- Full screen windows of lines and caves held 60 frames a second after the first.
+- Pipes and neon are still refused in 3D (step 3b).
+
+### Step 3b: pipes and neon (proposed 1 December 2026, not yet agreed)
+
+1. First, a separate shader for each type from the same source, so that none
+   pays for the others' code. Judge by alternating benchmark runs; drop it if
+   walls do not get back the 7% lost in step 3a.
+2. Pipes: round tubes lying on black, solver colours along them. Plain tubes
+   first, then collars as raised rings.
+3. Neon: thin raised tubes, the glow painted on the ground beneath.
+
+If tubes cannot hold 60 frames a second, bring the options before cutting
+quality; four rays only on edge pixels is the first to try.
+
+Checking for missed pixels, as done for walls and caves: take `--shot` pictures
+at 2940x1912 (seeds 12, 5, 7, 21; `--at` 0.02, 0.5, 0.98), then again with the
+shader changed to step very finely and meet only inside solid. Count pixels more
+than 40 levels from the reference and more than 24 outside the range of its 3x3
+neighbourhood.
+
 ## Round 1, as built
 
 Done: first commit, recipes and sequencer, renderer rework, random cell size,

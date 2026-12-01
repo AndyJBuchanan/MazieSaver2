@@ -8,7 +8,7 @@
 //! Choices, otherwise random: --style walls|lines|pipes|neon|caves,
 //! --palette NAME|generated, --cell PIXELS, --build animated|instant,
 //! --solve every|route|shown, --view whole|follow, --layout current|web.
-//! --dimension 2d|3d (2d unless given; 3d is walls only, followed).
+//! --dimension 2d|3d (2d unless given; 3d is walls, lines or caves, followed).
 //! --seed N picks the first maze.
 //! --phase start|build|pause|clear|approach|solve|return|trace|hold is where --at
 //! applies (solve unless given).
@@ -237,8 +237,8 @@ fn choices<'a>(value: &impl Fn(&str) -> Option<&'a String>) -> Result<Choices, S
         })
         .transpose()?;
     if dimension == Some(Dimension::Solid) {
-        if style.is_some_and(|s| s != Style::Walls) {
-            return Err("--dimension 3d is only --style walls so far".into());
+        if style.is_some_and(|s| matches!(s, Style::Pipes | Style::Neon)) {
+            return Err("--dimension 3d has no pipes or neon yet".into());
         }
         if view == Some(View::Whole) || solve == Some(Solve::Shown) {
             return Err("--dimension 3d only follows the solve so far".into());

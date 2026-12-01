@@ -97,10 +97,11 @@ pub fn bench() -> Result<(), String> {
             times[2]
         );
     }
-    // The same maze followed flat and in 3D.
-    for dimension in Dimension::ALL {
+    // The same maze followed flat and in 3D, in each style 3D has.
+    let styles = [Style::Walls, Style::Lines, Style::Caves];
+    for (style, dimension) in styles.into_iter().flat_map(|s| Dimension::ALL.map(|d| (s, d))) {
         let choices = Choices {
-            style: Some(Style::Walls),
+            style: Some(style),
             palette: Some(0),
             animate_build: Some(false),
             solve: Some(Solve::Route),
@@ -111,7 +112,11 @@ pub fn bench() -> Result<(), String> {
         let mut show = Show::new(&device, FORMAT, screen, choices, 1);
         show.skip_to(Phase::Solve, 0.5);
         let time = time_frames(&device, &queue, &mut show, &view, (sw, sh))?;
-        println!("followed route {} at {sw}x{sh}: {time:.2} ms per frame", dimension.name());
+        println!(
+            "followed route {} {} at {sw}x{sh}: {time:.2} ms per frame",
+            dimension.name(),
+            style.name()
+        );
     }
     Ok(())
 }

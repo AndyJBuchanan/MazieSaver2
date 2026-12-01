@@ -1,11 +1,11 @@
 
 // ---- 3D ----
 //
-// Walls stand on everything outside the passages of `square_shape`. Each pixel
+// Walls stand on everything outside the passages of the flat shapes. Each pixel
 // casts a ray down through the layer between the wall tops and the floor,
-// stepping cell by cell. Within a cell the passages are rectangles, so where the
-// ray meets a wall is calculated exactly. (Stepping along it by the shape's
-// distance missed faces seen almost edge on. Round shapes will have to.)
+// stepping cell by cell. For walls and lines the passages are rectangles, so
+// where the ray meets a wall is calculated exactly. Cave passages are rounded,
+// so there the ray steps along by the shape's distance.
 //
 // x and y are the maze's own, in cells; z is up. A rim outside the maze makes
 // the outer walls as thick as the inner ones: cells just outside take their
@@ -14,6 +14,9 @@
 // Toward the light, from the south west: south faces are seen most.
 const LIGHT: vec2<f32> = vec2<f32>(-0.5, 0.866);
 const MAX_CELLS: i32 = 8;
+// A ray still going after this many steps in a cell is skimming a cave wall,
+// and counts as meeting it.
+const CAVE_STEPS: i32 = 48;
 // The floor, and the foot of a wall, darken by up to this near where they meet,
 // over this far: in cells on the floor, as a share of the height up a wall.
 const SHADE: f32 = 0.4;
@@ -67,6 +70,45 @@ fn along_passages(c: vec2<i32>, open: u32, origin: vec2<f32>, way: vec2<f32>, st
     return run;
 }
 
+// The way a cave wall faces at `q` from the middle of its cell: down the slope
+// of the distance, out of the rock.
+fn cave_normal(q: vec2<f32>, open: u32, otherwise: vec2<f32>) -> vec2<f32> {
+    let e = vec2<f32>(0.002, 0.0);
+    let slope = vec2<f32>(
+        cave_shape(q + e.xy, open).d - cave_shape(q - e.xy, open).d,
+        cave_shape(q + e.yx, open).d - cave_shape(q - e.yx, open).d,
+    );
+    if (length(slope) < 1e-5) {
+        return otherwise;
+    }
+    return -normalize(slope);
+}
+
+// The same for the cave passages of the cell at `c`, as far as `end`. The
+// distance to the rock is never overstated, so a step of that length cannot
+// pass through it. `outer` is for a ray starting at the outer face.
+fn along_cave(c: vec2<i32>, open: u32, origin: vec2<f32>, way: vec2<f32>, start: f32, end: f32, outer: bool, normal: vec2<f32>) -> Run {
+    let across = max(length(way), 1e-3);
+    let middle = vec2<f32>(c) + 0.5;
+    var t = start;
+    for (var i = 0; i < CAVE_STEPS; i++) {
+        let q = origin + way * t - middle;
+        let d = cave_shape(q, open).d;
+        // Within a quarter of a pixel of the rock is on it.
+        if (d > -0.25 * t / view.lens.z) {
+            if (outer && i == 0) {
+                return Run(t, normal);
+            }
+            return Run(t, cave_normal(q, open, normal));
+        }
+        if (t >= end) {
+            return Run(end, normal);
+        }
+        t = min(t - d / across, end);
+    }
+    return Run(t, cave_normal(origin + way * t - middle, open, normal));
+}
+
 // The distance from a point in a cell's passages to the nearest wall: a closed
 // side, or the pillar left at a corner. `q` is from the middle of the cell.
 fn wall_distance(q: vec2<f32>, open: u32) -> f32 {
@@ -92,9 +134,15 @@ fn solid_floor(p: vec2<f32>) -> vec3<f32> {
     let f = clamp(p - vec2<f32>(c), vec2<f32>(0.0), vec2<f32>(1.0));
     let reached = (value & REACHED) != 0u;
     let plain = unvisited_colour(reached, f32(texel.g) / 255.0, view.floor_colour.rgb);
-    let colour = floor_colour_at(c, f - 0.5, value & 15u, state_at(c, f, value), plain, 0.5 - view.inset);
+    let caves = u32(view.style.x) == CAVES;
+    let half_width = select(0.5 - view.inset, CAVE, caves);
+    let colour = floor_colour_at(c, f - 0.5, value & 15u, state_at(c, f, value), plain, half_width);
     let q = p - vec2<f32>(c) - 0.5;
-    return colour * open_to_light(wall_distance(q, value & 15u), FLOOR_SHADE_REACH);
+    var distance = wall_distance(q, value & 15u);
+    if (caves) {
+        distance = -cave_shape(q, value & 15u).d;
+    }
+    return colour * open_to_light(distance, FLOOR_SHADE_REACH);
 }
 
 fn side_colour(normal: vec2<f32>) -> vec3<f32> {
@@ -137,7 +185,12 @@ fn trace(origin: vec3<f32>, dir: vec3<f32>) -> vec3<f32> {
         let exit = min(min(next.x, next.y), end);
         let near = nearest(c);
         let open = textureLoad(cells, near, 0).r & 15u;
-        let run = along_passages(near, open, origin.xy, way, t, facing);
+        var run: Run;
+        if (u32(view.style.x) == CAVES) {
+            run = along_cave(near, open, origin.xy, way, t, exit, t == enter, facing);
+        } else {
+            run = along_passages(near, open, origin.xy, way, t, facing);
+        }
         if (run.reach < exit - 1e-4) {
             if (run.reach <= top) {
                 return view.wall.rgb;

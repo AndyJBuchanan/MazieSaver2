@@ -15,6 +15,21 @@ fn solid_inset(wall: f32) -> f32 {
     0.1 + (wall - 0.15) / 3.0
 }
 
+/// Half the width of a cave passage, as in the shader.
+const CAVE: f32 = 0.36;
+
+/// Half a 3D wall's thickness and its height, in cells. For caves the first is
+/// only the rock left between a passage and the edge of its cell.
+fn solid_walls(style: Style, wall: f32) -> (f32, f32) {
+    let height = HEIGHT_PER_THICKNESS * 2.0 * solid_inset(wall);
+    match style {
+        // Thin walls as tall as thick ones would flicker.
+        Style::Lines => (0.05, 0.35),
+        Style::Caves => (0.5 - CAVE, height),
+        _ => (solid_inset(wall), height),
+    }
+}
+
 /// Both shaders are one module: the 3D one uses the flat one's shapes and colours.
 const SHADER: &str = concat!(include_str!("maze.wgsl"), include_str!("solid.wgsl"));
 
@@ -251,11 +266,11 @@ impl MazeView {
         let mut data = [0.0f32; UNIFORM_FLOATS];
         data[0..2].copy_from_slice(&origin);
         data[2] = cell_px;
+        let (inset, height) = solid_walls(self.recipe.style, self.recipe.wall);
         data[3] = match self.recipe.dimension {
             Dimension::Flat => (inset_px / cell_px).min(0.4),
-            Dimension::Solid => solid_inset(self.recipe.wall),
+            Dimension::Solid => inset,
         };
-        let height = HEIGHT_PER_THICKNESS * 2.0 * solid_inset(self.recipe.wall);
         data[4] = self.recipe.style as u32 as f32;
         data[8..12].copy_from_slice(&cells.head);
         data[5] = cells.head_state as f32;
@@ -281,6 +296,11 @@ impl MazeView {
 mod tests {
     use super::*;
     use naga::valid::{Capabilities, ValidationFlags, Validator};
+
+    #[test]
+    fn cave_width_matches_the_shader() {
+        assert!(SHADER.contains(&format!("const CAVE: f32 = {CAVE};")));
+    }
 
     /// The shaders are otherwise only compiled on drawing.
     #[test]
