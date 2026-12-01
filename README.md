@@ -1,7 +1,27 @@
 # MazieSaver2
 
-Draws and solves very big mazes. Rust and wgpu; successor to
-[MazieSaver](https://github.com/AndyJBuchanan/MazieSaver).
+A screensaver that generates a maze, solves it on screen, and repeats with a new
+maze. It is written in Rust and draws with wgpu, so the same code can serve each
+platform. The macOS screensaver works; there is also a window version for
+development. Successor to
+[MazieSaver](https://github.com/AndyJBuchanan/MazieSaver), which was based on the
+[web version](https://mazie.globbits.co.uk).
+
+**What it does.** Each maze fills the screen and is generated with a random
+recipe: cell size, tile style, colours and layout. The styles are flat (walls,
+lines, neon, caves) or 3D (pipes). The maze is either shown being generated or
+appears complete. It is then solved by depth-first search, drawn in one of three
+ways: every step of the search, only the route being followed, or the finished
+answer. Most mazes are shown whole. Some are smaller and shown close up, with the
+view following the solve. The pace scales with the size of the maze, so a solve
+takes from several seconds to a few minutes.
+
+**How it is built.** Maze generation and solving are in a core crate with no
+OS or graphics code. A renderer crate turns each maze into a picture, and a
+small host for each platform handles the screensaver's start, stop and drawing
+signals. The renderer redraws only what changes, and a slow machine gets a
+reduced-size view where it needs one. The details are in the
+[plan](docs/plan.md).
 
 Priorities: **macOS first, Windows second**, Raspberry Pi (4 and 5) a distant
 third. Skip Pi work for now, but do not make choices that rule it out; ask if
@@ -9,17 +29,16 @@ unsure.
 
 ## Status (1 December 2026)
 
-Works on macOS, as a window and as a screensaver. Each maze gets a random recipe:
-cell size (3 to 14 points; pipes 12 to 28), tile type (walls, lines, pipes, neon or caves),
-colours and one of two maze layouts. Pipes are drawn in 3D, the rest flat; while their view is still only what
-changes is redrawn, and a machine too slow for following them draws that at half
-size. Half are shown being built, taking 4 to 20
-seconds and shaded by distance from the entrance. The depth-first solve shows
-every step (6 to 90 seconds, the answer then traced back from the exit), or a head
-running only the route (6 to 45 seconds), or the answer already shown. One maze
-in 8 is instead smaller and seen close up, the view following either every step
-of the search or the route (typically about 2 minutes). See
-[the plan](docs/plan.md) and [the backlog](docs/backlog.md).
+Works on macOS, as a window and as a screensaver. Not yet done:
+
+- A copy of the saver can keep drawing, unseen, after the screensaver stops
+  (seen on some Macs). Being investigated.
+- Frame rates drop on some Macs when several screens show a followed solve at
+  once.
+- Notarised release builds, a settings panel, Windows and Raspberry Pi.
+
+Timings from several Macs are in `docs/perf`. See [the plan](docs/plan.md) and
+[the backlog](docs/backlog.md).
 
 ## Layout
 
