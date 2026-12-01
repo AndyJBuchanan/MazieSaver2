@@ -237,8 +237,8 @@ fn choices<'a>(value: &impl Fn(&str) -> Option<&'a String>) -> Result<Choices, S
         })
         .transpose()?;
     if dimension == Some(Dimension::Solid) {
-        if style.is_some_and(|s| matches!(s, Style::Pipes | Style::Neon)) {
-            return Err("--dimension 3d has no pipes or neon yet".into());
+        if style.is_some_and(|s| s == Style::Neon) {
+            return Err("--dimension 3d has no neon yet".into());
         }
         if view == Some(View::Whole) || solve == Some(Solve::Shown) {
             return Err("--dimension 3d only follows the solve so far".into());

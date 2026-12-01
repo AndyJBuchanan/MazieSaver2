@@ -18,14 +18,19 @@ fn solid_inset(wall: f32) -> f32 {
 /// Half the width of a cave passage, as in the shader.
 const CAVE: f32 = 0.36;
 
+/// Half the width of a pipe's collar, as in the shader.
+const COLLAR: f32 = 0.39;
+
 /// Half a 3D wall's thickness and its height, in cells. For caves the first is
-/// only the rock left between a passage and the edge of its cell.
+/// only the rock left between a passage and the edge of its cell; pipes have no
+/// walls, and their height leaves room for collars resting on the ground.
 fn solid_walls(style: Style, wall: f32) -> (f32, f32) {
     let height = HEIGHT_PER_THICKNESS * 2.0 * solid_inset(wall);
     match style {
         // Thin walls as tall as thick ones would flicker.
         Style::Lines => (0.05, 0.35),
         Style::Caves => (0.5 - CAVE, height),
+        Style::Pipes => (0.0, 2.0 * COLLAR),
         _ => (solid_inset(wall), height),
     }
 }
@@ -329,8 +334,9 @@ mod tests {
     use naga::valid::{Capabilities, ValidationFlags, Validator};
 
     #[test]
-    fn cave_width_matches_the_shader() {
+    fn widths_match_the_shader() {
         assert!(SHADER.contains(&format!("const CAVE: f32 = {CAVE};")));
+        assert!(SHADER.contains(&format!("const COLLAR: f32 = {COLLAR};")));
     }
 
     /// A style's number picks its code in the shader.

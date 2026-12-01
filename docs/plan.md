@@ -437,6 +437,26 @@ neighbourhood.
 - 56 pictures (3D walls, lines and caves, and all five 2D styles) are the same
   as before.
 
+### Step 3b, part 2: plain pipes, as built (1 December 2026)
+
+Watched and accepted; looks good. No collars yet: they may really be needed on
+the pipe ends. Dips to 55 to 59 frames a second were seen in two spells of a
+two-minute window run; cause not looked into.
+
+- Tubes of the flat pipes' radius, with centre lines on the flat shape's curve,
+  on black. The centre line is as high as a collar is wide (0.39), so that
+  collars can rest on the ground. Dead ends are cut flat. No outer rim.
+- The ray steps by the exact distance to the tubes of the cell it is over. Light
+  is by which way the surface faces, with a soft highlight; no shadows.
+- Over 12 pictures at 2940x1912, 75 pixels were unlike a finely stepped
+  reference. The worst place looked at was a cut end seen almost edge on, drawn
+  a fraction of a pixel wider. No holes seen.
+- Followed route at 3840x2160, median of 8 alternating runs: 29.9 ms a frame,
+  against 12.0 for walls. With one ray a pixel it was about 7.5 ms.
+- Full screen at 2940x1846, 13 seconds of one maze: mostly 60 frames a second,
+  twice 58, and 52 to 57 in the first three. Little room is left for collars.
+- Walls, lines and caves are no slower, and the 56 pictures are unchanged.
+
 ## Round 1, as built
 
 Done: first commit, recipes and sequencer, renderer rework, random cell size,

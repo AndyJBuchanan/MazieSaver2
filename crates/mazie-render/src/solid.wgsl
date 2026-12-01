@@ -7,6 +7,9 @@
 // where the ray meets a wall is calculated exactly. Cave passages are rounded,
 // so there the ray steps along by the shape's distance.
 //
+// Pipes are instead round tubes lying on black, found by stepping along the ray
+// by the distance to the nearest one.
+//
 // x and y are the maze's own, in cells; z is up. A rim outside the maze makes
 // the outer walls as thick as the inner ones: cells just outside take their
 // neighbour's shape, which is wall except where it opens.
@@ -18,9 +21,15 @@ override STYLE: u32 = 0u;
 // Toward the light, from the south west: south faces are seen most.
 const LIGHT: vec2<f32> = vec2<f32>(-0.5, 0.866);
 const MAX_CELLS: i32 = 8;
-// A ray still going after this many steps in a cell is skimming a cave wall,
-// and counts as meeting it.
+// A ray still going after this many steps in a cell is skimming a cave wall or
+// a pipe, and counts as meeting it.
 const CAVE_STEPS: i32 = 48;
+const TUBE_STEPS: i32 = 48;
+// The height of a pipe's centre line: as high as a collar is wide, for collars
+// to rest on the ground.
+const AXIS: f32 = COLLAR;
+// Toward the light on pipes: south west and above.
+const TUBE_LIGHT: vec3<f32> = vec3<f32>(-0.32, 0.55, 0.77);
 // The floor, and the foot of a wall, darken by up to this near where they meet,
 // over this far: in cells on the floor, as a share of the height up a wall.
 const SHADE: f32 = 0.4;
@@ -153,6 +162,135 @@ fn side_colour(normal: vec2<f32>) -> vec3<f32> {
     return view.wall.rgb * (0.42 + 0.35 * max(dot(normal, LIGHT), 0.0));
 }
 
+// ---- Pipes ----
+
+// The distance, seen from above, from `q` to the centre line of a cell's pipes.
+// As in the flat shape, a bend is a quarter circle about a point towards its
+// inner corner, and otherwise the lines meet in the middle.
+fn pipe_line(q: vec2<f32>, open: u32) -> f32 {
+    let horizontal = open & (LEFT | RIGHT);
+    let vertical = open & (TOP | BOTTOM);
+    if (countOneBits(horizontal) == 1u && countOneBits(vertical) == 1u) {
+        let way = vec2<f32>(select(1.0, -1.0, horizontal == LEFT), select(1.0, -1.0, vertical == TOP));
+        let t = q * way;    // now positive towards both open sides
+        if (t.x <= PIPE && t.y <= PIPE) {
+            return abs(length(t - vec2<f32>(PIPE)) - PIPE);
+        }
+        return min(
+            length(vec2<f32>(max(PIPE - t.x, 0.0), t.y)),
+            length(vec2<f32>(t.x, max(PIPE - t.y, 0.0))),
+        );
+    }
+    let line = centre_lines(q, open);
+    return min(line.x, line.y);
+}
+
+// The distance to the pipes of a cell. They run on past its edges, so that
+// there is no seam between neighbours.
+fn pipe_distance(q: vec2<f32>, z: f32, open: u32) -> f32 {
+    var d = length(vec2<f32>(pipe_line(q, open), z - AXIS)) - PIPE;
+    // A dead end is cut off flat in the middle of its cell.
+    if (countOneBits(open) == 1u) {
+        var along = -q.x;
+        switch open {
+            case RIGHT: { along = q.x; }
+            case TOP: { along = -q.y; }
+            case BOTTOM: { along = q.y; }
+            default: {}
+        }
+        d = max(d, -along);
+    }
+    return d;
+}
+
+// The way a pipe faces at a point: the way its distance grows.
+fn pipe_normal(q: vec2<f32>, z: f32, open: u32) -> vec3<f32> {
+    // Four samples at the corners of a tetrahedron.
+    let k = vec2<f32>(1.0, -1.0);
+    let e = 0.002;
+    return normalize(
+        k.xyy * pipe_distance(q + k.xy * e, z + k.y * e, open)
+            + k.yyx * pipe_distance(q + k.yy * e, z + k.x * e, open)
+            + k.yxy * pipe_distance(q + k.yx * e, z + k.y * e, open)
+            + k.xxx * pipe_distance(q + k.xx * e, z + k.x * e, open),
+    );
+}
+
+// The colour of a pipe at a point on it, seen along `dir`.
+fn pipe_colour(p: vec3<f32>, c: vec2<i32>, dir: vec3<f32>) -> vec3<f32> {
+    let texel = textureLoad(cells, c, 0);
+    let value = texel.r;
+    let f = clamp(p.xy - vec2<f32>(c), vec2<f32>(0.0), vec2<f32>(1.0));
+    let reached = (value & REACHED) != 0u;
+    let plain = unvisited_colour(reached, f32(texel.g) / 255.0, view.idle.rgb);
+    let base = state_colour(state_at(c, f, value), plain);
+    let n = pipe_normal(p.xy - vec2<f32>(c) - 0.5, p.z, value & 15u);
+    let lit = 0.22 + 0.78 * max(dot(n, TUBE_LIGHT), 0.0);
+    // A soft highlight, to show that it is round.
+    let shine = pow(max(dot(n, normalize(TUBE_LIGHT - dir)), 0.0), 24.0);
+    return base * lit + vec3<f32>(0.22 * shine);
+}
+
+// Pipes lie within their own cells, so the ray is followed cell by cell and
+// only the pipes of the cell it is over are tried.
+fn trace_pipes(origin: vec3<f32>, dir: vec3<f32>) -> vec3<f32> {
+    let black = vec3<f32>(0.0);
+    let top = (origin.z - view.lens.w) / -dir.z;
+    let ground = origin.z / -dir.z;
+    let size = vec2<f32>(textureDimensions(cells));
+    let way = select(dir.xy, vec2<f32>(1e-6), abs(dir.xy) < vec2<f32>(1e-6));
+    let a = -origin.xy / way;
+    let b = (size - origin.xy) / way;
+    var t = max(top, max(min(a.x, b.x), min(a.y, b.y)));
+    let end = min(ground, min(max(a.x, b.x), max(a.y, b.y)));
+    if (t >= end) {
+        return black;
+    }
+
+    var c = nearest(vec2<i32>(floor(origin.xy + way * (t + 1e-4))));
+    let step_to = vec2<i32>(sign(way));
+    var next = (vec2<f32>(c + max(step_to, vec2<i32>(0))) - origin.xy) / way;
+    let spacing = abs(1.0 / way);
+
+    for (var i = 0; i < MAX_CELLS; i++) {
+        let exit = min(min(next.x, next.y), end);
+        let open = textureLoad(cells, c, 0).r & 15u;
+        // A cell with no way open yet has no pipe.
+        if (open != 0u) {
+            let middle = vec2<f32>(c) + 0.5;
+            for (var j = 0; j < TUBE_STEPS; j++) {
+                let p = origin + dir * t;
+                let d = pipe_distance(p.xy - middle, p.z, open);
+                // Within a quarter of a pixel of a pipe is on it.
+                if (d < 0.25 * t / view.lens.z || (j == TUBE_STEPS - 1 && t < exit)) {
+                    return pipe_colour(p, c, dir);
+                }
+                if (t >= exit) {
+                    break;
+                }
+                t = min(t + d, exit);
+            }
+        }
+        t = exit;
+        if (exit >= end) {
+            break;
+        }
+        if (next.x < next.y) {
+            c.x += step_to.x;
+            next.x += spacing.x;
+        } else {
+            c.y += step_to.y;
+            next.y += spacing.y;
+        }
+        if (!inside(c)) {
+            break;
+        }
+    }
+    return black;
+}
+
+// ---- Walls and caves ----
+
 fn trace(origin: vec3<f32>, dir: vec3<f32>) -> vec3<f32> {
     let black = vec3<f32>(0.0);
     // The ray always runs downwards.
@@ -241,6 +379,9 @@ fn look(pixel: vec2<f32>) -> vec3<f32> {
     let origin = vec3<f32>(view.eye.xy, 0.0) - forward * back;
     let from_middle = pixel - view.lens.xy * 0.5;
     let dir = normalize(forward * focal + right * from_middle.x + down * from_middle.y);
+    if (STYLE == PIPES) {
+        return trace_pipes(origin, dir);
+    }
     return trace(origin, dir);
 }
 

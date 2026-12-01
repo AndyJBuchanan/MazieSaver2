@@ -98,7 +98,7 @@ pub fn bench() -> Result<(), String> {
         );
     }
     // The same maze followed flat and in 3D, in each style 3D has.
-    let styles = [Style::Walls, Style::Lines, Style::Caves];
+    let styles = [Style::Walls, Style::Lines, Style::Pipes, Style::Caves];
     for (style, dimension) in styles.into_iter().flat_map(|s| Dimension::ALL.map(|d| (s, d))) {
         let choices = Choices {
             style: Some(style),
