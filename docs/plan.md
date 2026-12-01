@@ -298,6 +298,76 @@ a followed search is in `pace.rs`, worked out before it is shown.
 Zoomed and following is the main view. Walls or tubes come from the same shape
 functions. A whole-maze 3D view and generation in 3D follow.
 
+Agreed 1 December 2026:
+
+- **Drawing:** ray marching in the fragment shader, stepping cell by cell and
+  testing the shape functions raised into 3D. Same cell texture and state
+  colouring as 2D; cost follows screen pixels; no meshes. Triangle meshes are the
+  fallback if it is too slow or looks rough.
+- **Camera:** tilted, north always up, on the same smoothed track as 2D. A chase
+  camera that turns with the route could be a later variant.
+- **Look:** raised walls and coloured floors, as the Unity demo, in the current
+  palettes.
+
+Order, with a watch after each:
+
+1. Walls only, as a trial: fixed tilt, following the route, asked for with
+   `--dimension 3d` and never picked at random. Benchmark and pictures, plus a
+   test that loads the shaders. Go on only if speed and looks pass.
+2. Camera and light: overhead on the whole maze, tilting as it zooms in and back
+   out; one light and soft shading where walls meet the floor; every-step
+   following.
+3. Caves and lines, then pipes and neon as round tubes.
+4. Add to the mix. Decide then how often to follow (1 in 8 now, perhaps 1 in 5)
+   and what share of followed mazes are 3D.
+
+No Pi work; the sequencer can leave 3D out there if it is too heavy.
+
+### Step 1: as built (1 December 2026)
+
+Built; not yet watched or accepted.
+
+- `solid.wgsl` is joined to `maze.wgsl` as one module, so it uses the same
+  `square_shape`, floor colouring and head. The 2D pictures are unchanged (15
+  compared with the version before).
+- Fixed camera: 40 degrees from straight down, 40 degree field of view, walls
+  half a cell high. It leans on the whole maze too, where the near side runs off
+  the screen. Past the maze's edge is black.
+- Light is only by which way a face looks: no shadows or shading at the foot of
+  walls yet.
+- Four rays a pixel smooth the edges.
+- `--dimension 3d` means walls, followed, route unless `--solve every` is given.
+- Apple M5, followed route at 3840x2160, best of five: 12.6 ms a frame, against
+  about 1.0 ms flat. With one ray a pixel it was 3.7 ms (jagged edges). A full
+  screen window at 2940x1846 held 60 frames a second.
+- Possible saving, not tried: four rays only for pixels on an edge.
+- A test in `view.rs` now checks the shaders and the size of the uniforms.
+
+### Step 1b: after watching step 1 (1 December 2026)
+
+Seen: walls too low yet hiding a lot; lean perhaps too much; outer walls half as
+thick as inner ones; the odd missed pixel in corners; no shimmer; black past the
+edge fine. A full screen window held 60 frames a second over a maze and a half.
+
+Agreed:
+
+- 3D walls 0.2 to 0.3 of a cell thick (was 0.3 to 0.6), twice as high as thick.
+- Lean less: pick from pictures at 20, 25 and 30 degrees.
+- Full thickness outer walls (3D only; the flat view is left alone).
+- Find and fix the corner pixels.
+- Step 2 gains a gentle turn of the camera towards the way of travel, at most 20
+  degrees, smoothed over many cells. It uncovers little floor; it is for depth.
+
+Built, to be watched:
+
+- Proportions as above. The lean is 25 degrees, picked from the pictures.
+- Square walls are no longer found by stepping along the ray: their passages are
+  rectangles, so the meeting point is calculated. Over 12 pictures at 2940x1912,
+  pixels unlike a finely stepped reference went from 4229 to none.
+- Followed route at 3840x2160, best of five: 11.0 ms a frame (was 12.6).
+- Caves and tubes (step 3) will still need stepping, so check them for the same
+  missed pixels.
+
 ## Round 1, as built
 
 Done: first commit, recipes and sequencer, renderer rework, random cell size,

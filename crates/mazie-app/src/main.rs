@@ -8,13 +8,15 @@
 //! Choices, otherwise random: --style walls|lines|pipes|neon|caves,
 //! --palette NAME|generated, --cell PIXELS, --build animated|instant,
 //! --solve every|route|shown, --view whole|follow, --layout current|web.
+//! --dimension 2d|3d (2d unless given; 3d is walls only, followed).
 //! --seed N picks the first maze.
 //! --phase start|build|pause|clear|approach|solve|return|trace|hold is where --at
 //! applies (solve unless given).
 
 use mazie_core::{Builder, Event, Maze};
 use mazie_render::{
-    Choices, Layout, PALETTES, Phase, Screen, Show, Solve, Style, View, request_device, surface_config, wgpu,
+    Choices, Dimension, Layout, PALETTES, Phase, Screen, Show, Solve, Style, View, request_device,
+    surface_config, wgpu,
 };
 use std::sync::Arc;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
@@ -226,7 +228,23 @@ fn choices<'a>(value: &impl Fn(&str) -> Option<&'a String>) -> Result<Choices, S
         })
         .transpose()?;
     let cell = value("--cell").and_then(|v| v.parse().ok()).map(|c: u32| c.max(1));
-    Ok(Choices { style, cell, palette, animate_build, solve, view, layout })
+    let dimension = value("--dimension")
+        .map(|v| {
+            Dimension::ALL
+                .into_iter()
+                .find(|d| d.name() == v)
+                .ok_or(format!("unknown dimension {v}"))
+        })
+        .transpose()?;
+    if dimension == Some(Dimension::Solid) {
+        if style.is_some_and(|s| s != Style::Walls) {
+            return Err("--dimension 3d is only --style walls so far".into());
+        }
+        if view == Some(View::Whole) || solve == Some(Solve::Shown) {
+            return Err("--dimension 3d only follows the solve so far".into());
+        }
+    }
+    Ok(Choices { style, cell, palette, animate_build, solve, view, layout, dimension })
 }
 
 /// Time and describe each layout, averaged over a few seeds.

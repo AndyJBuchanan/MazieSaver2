@@ -11,7 +11,7 @@ mod view;
 pub use mazie_core::Layout;
 pub use palette::{PALETTES, Palette};
 pub use playback::Phase;
-pub use recipe::{Choices, Recipe, Screen, Solve, Style, View, solve_seconds};
+pub use recipe::{Choices, Dimension, Recipe, Screen, Solve, Style, View, solve_seconds};
 pub use show::Show;
 pub use view::Camera;
 use view::MazeView;

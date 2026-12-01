@@ -786,6 +786,7 @@ name = "mazie-render"
 version = "0.1.0"
 dependencies = [
  "mazie-core",
+ "naga",
  "pollster",
  "wgpu",
 ]

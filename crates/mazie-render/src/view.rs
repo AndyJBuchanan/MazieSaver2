@@ -1,8 +1,22 @@
 //! The maze on the GPU: one texel per cell.
 
-use crate::{Recipe, Style, playback::Cells};
+use crate::{Dimension, Recipe, Style, playback::Cells};
 
-const UNIFORM_FLOATS: usize = 44;
+const UNIFORM_FLOATS: usize = 52;
+
+/// The 3D view's vertical field of view, in radians (40 degrees).
+const FIELD_OF_VIEW: f32 = 0.698;
+/// 3D walls are thinner than flat ones, and this many times as high as thick.
+const HEIGHT_PER_THICKNESS: f32 = 2.0;
+
+/// Half the thickness of a 3D wall, in cells: 0.1 to 0.15, following the
+/// recipe's 0.15 to 0.3.
+fn solid_inset(wall: f32) -> f32 {
+    0.1 + (wall - 0.15) / 3.0
+}
+
+/// Both shaders are one module: the 3D one uses the flat one's shapes and colours.
+const SHADER: &str = concat!(include_str!("maze.wgsl"), include_str!("solid.wgsl"));
 
 /// What part of the maze is on screen.
 #[derive(Clone, Copy, Debug)]
@@ -13,6 +27,9 @@ pub struct Camera {
     pub cell_px: f32,
     /// Keep cell edges on whole pixels: sharper, but not for moving views.
     pub snap: bool,
+    /// How far the view leans from straight down, in radians. Only 3D drawing
+    /// leans; `cell_px` is then the scale at the centre.
+    pub tilt: f32,
 }
 
 impl Camera {
@@ -21,12 +38,14 @@ impl Camera {
         let fit = (screen.0 as f32 / maze.0 as f32).min(screen.1 as f32 / maze.1 as f32);
         // Whole pixels per cell keeps walls even; smaller than that, just fit.
         let cell_px = if fit >= 1.0 { fit.floor() } else { fit };
-        Camera { centre: [maze.0 as f32 * 0.5, maze.1 as f32 * 0.5], cell_px, snap: true }
+        Camera { centre: [maze.0 as f32 * 0.5, maze.1 as f32 * 0.5], cell_px, snap: true, tilt: 0.0 }
     }
 }
 
 pub struct MazeView {
-    pipeline: wgpu::RenderPipeline,
+    flat: wgpu::RenderPipeline,
+    solid: wgpu::RenderPipeline,
+    layout: wgpu::BindGroupLayout,
     uniform: wgpu::Buffer,
     texture: wgpu::Texture,
     bind_group: wgpu::BindGroup,
@@ -37,28 +56,61 @@ pub struct MazeView {
 
 impl MazeView {
     pub(crate) fn new(device: &wgpu::Device, format: wgpu::TextureFormat, cells: &Cells, recipe: &Recipe) -> Self {
-        let shader = device.create_shader_module(wgpu::include_wgsl!("maze.wgsl"));
-        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("maze"),
-            layout: None,
-            vertex: wgpu::VertexState {
-                module: &shader,
-                entry_point: Some("vs"),
-                compilation_options: Default::default(),
-                buffers: &[],
-            },
-            primitive: Default::default(),
-            depth_stencil: None,
-            multisample: Default::default(),
-            fragment: Some(wgpu::FragmentState {
-                module: &shader,
-                entry_point: Some("fs"),
-                compilation_options: Default::default(),
-                targets: &[Some(format.into())],
-            }),
-            multiview_mask: None,
-            cache: None,
+            source: wgpu::ShaderSource::Wgsl(SHADER.into()),
         });
+        // One layout for both pipelines, so that they share the bind group.
+        let entry = |binding, ty| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility: wgpu::ShaderStages::FRAGMENT,
+            ty,
+            count: None,
+        };
+        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("maze"),
+            entries: &[
+                entry(0, wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                }),
+                entry(1, wgpu::BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Uint,
+                    view_dimension: wgpu::TextureViewDimension::D2,
+                    multisampled: false,
+                }),
+            ],
+        });
+        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("maze"),
+            bind_group_layouts: &[Some(&layout)],
+            immediate_size: 0,
+        });
+        let pipeline = |fragment| {
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some("maze"),
+                layout: Some(&pipeline_layout),
+                vertex: wgpu::VertexState {
+                    module: &shader,
+                    entry_point: Some("vs"),
+                    compilation_options: Default::default(),
+                    buffers: &[],
+                },
+                primitive: Default::default(),
+                depth_stencil: None,
+                multisample: Default::default(),
+                fragment: Some(wgpu::FragmentState {
+                    module: &shader,
+                    entry_point: Some(fragment),
+                    compilation_options: Default::default(),
+                    targets: &[Some(format.into())],
+                }),
+                multiview_mask: None,
+                cache: None,
+            })
+        };
+        let (flat, solid) = (pipeline("fs"), pipeline("fs_solid"));
         let uniform = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("view"),
             size: (UNIFORM_FLOATS * 4) as u64,
@@ -66,13 +118,13 @@ impl MazeView {
             mapped_at_creation: false,
         });
         let (width, height) = (cells.width, cells.height);
-        let (texture, bind_group) = Self::cell_texture(device, &pipeline, &uniform, width, height);
-        MazeView { pipeline, uniform, texture, bind_group, width, height, recipe: *recipe }
+        let (texture, bind_group) = Self::cell_texture(device, &layout, &uniform, width, height);
+        MazeView { flat, solid, layout, uniform, texture, bind_group, width, height, recipe: *recipe }
     }
 
     fn cell_texture(
         device: &wgpu::Device,
-        pipeline: &wgpu::RenderPipeline,
+        layout: &wgpu::BindGroupLayout,
         uniform: &wgpu::Buffer,
         width: usize,
         height: usize,
@@ -93,7 +145,7 @@ impl MazeView {
         });
         let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("maze"),
-            layout: &pipeline.get_bind_group_layout(0),
+            layout,
             entries: &[
                 wgpu::BindGroupEntry { binding: 0, resource: uniform.as_entire_binding() },
                 wgpu::BindGroupEntry {
@@ -112,7 +164,7 @@ impl MazeView {
         if (cells.width, cells.height) != (self.width, self.height) {
             (self.width, self.height) = (cells.width, cells.height);
             (self.texture, self.bind_group) =
-                Self::cell_texture(device, &self.pipeline, &self.uniform, self.width, self.height);
+                Self::cell_texture(device, &self.layout, &self.uniform, self.width, self.height);
         }
         self.recipe = *recipe;
     }
@@ -166,7 +218,10 @@ impl MazeView {
             })],
             ..Default::default()
         });
-        pass.set_pipeline(&self.pipeline);
+        pass.set_pipeline(match self.recipe.dimension {
+            Dimension::Flat => &self.flat,
+            Dimension::Solid => &self.solid,
+        });
         pass.set_bind_group(0, &self.bind_group, &[]);
         pass.draw(0..3, 0..1);
     }
@@ -194,7 +249,11 @@ impl MazeView {
         let mut data = [0.0f32; UNIFORM_FLOATS];
         data[0..2].copy_from_slice(&origin);
         data[2] = cell_px;
-        data[3] = (inset_px / cell_px).min(0.4);
+        data[3] = match self.recipe.dimension {
+            Dimension::Flat => (inset_px / cell_px).min(0.4),
+            Dimension::Solid => solid_inset(self.recipe.wall),
+        };
+        let height = HEIGHT_PER_THICKNESS * 2.0 * solid_inset(self.recipe.wall);
         data[4] = self.recipe.style as u32 as f32;
         data[8..12].copy_from_slice(&cells.head);
         data[5] = cells.head_state as f32;
@@ -206,6 +265,33 @@ impl MazeView {
             let [r, g, b] = colour.map(|v| v as f32 / 255.0);
             data[12 + i * 4..16 + i * 4].copy_from_slice(&[r, g, b, 1.0]);
         }
+        let focal = screen.1 as f32 * 0.5 / (FIELD_OF_VIEW * 0.5).tan();
+        data[44..48].copy_from_slice(&[screen.0 as f32, screen.1 as f32, focal, height]);
+        let (sin, cos) = camera.tilt.sin_cos();
+        data[48..52].copy_from_slice(&[camera.centre[0], camera.centre[1], sin, cos]);
         data
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use naga::valid::{Capabilities, ValidationFlags, Validator};
+
+    /// The shaders are otherwise only compiled on drawing.
+    #[test]
+    fn shaders_are_valid() {
+        let module = naga::front::wgsl::parse_str(SHADER)
+            .unwrap_or_else(|e| panic!("{}", e.emit_to_string(SHADER)));
+        Validator::new(ValidationFlags::all(), Capabilities::empty())
+            .validate(&module)
+            .unwrap_or_else(|e| panic!("{}", e.emit_to_string(SHADER)));
+        for name in ["vs", "fs", "fs_solid"] {
+            assert!(module.entry_points.iter().any(|e| e.name == name), "no {name}");
+        }
+        // `View` must match what `uniforms` sends.
+        let view = module.types.iter().find(|(_, t)| t.name.as_deref() == Some("View"));
+        let Some((_, view)) = view else { panic!("no View") };
+        assert_eq!(view.inner.size(module.to_ctx()) as usize, UNIFORM_FLOATS * 4);
     }
 }

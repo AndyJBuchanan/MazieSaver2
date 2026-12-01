@@ -7,3 +7,6 @@ edition = "2024"
 mazie-core = { version = "0.1.0", path = "../mazie-core" }
 pollster = "1.0.3"
 wgpu = "30.0.2"
+
+[dev-dependencies]
+naga = { version = "30.0.2", features = ["wgsl-in"] }

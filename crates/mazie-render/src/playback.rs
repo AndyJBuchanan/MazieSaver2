@@ -2,10 +2,10 @@
 //! moving in before the solve and back out after it if it follows. It keeps the cell data up to date for
 //! the renderer. No GPU calls.
 
-use crate::camera::{Track, between};
+use crate::camera::{TILT, Track, between};
 use crate::pace::Timetable;
 use crate::recipe::{
-    Recipe, Solve, View, build_seconds, route_seconds, solve_seconds, trace_seconds,
+    Dimension, Recipe, Solve, View, build_seconds, route_seconds, solve_seconds, trace_seconds,
 };
 use crate::view::Camera;
 use mazie_core::{BOTTOM, Build, Builder, Event, LEFT, Maze, RIGHT, TOP};
@@ -326,6 +326,16 @@ impl Playback {
 
     /// Where the camera is now.
     pub fn camera(&self, screen: (u32, u32)) -> Camera {
+        let camera = self.upright_camera(screen);
+        match self.recipe.dimension {
+            Dimension::Flat => camera,
+            // A fixed lean for now, even on the whole maze.
+            Dimension::Solid => Camera { tilt: TILT, snap: false, ..camera },
+        }
+    }
+
+    /// The same looking straight down.
+    fn upright_camera(&self, screen: (u32, u32)) -> Camera {
         let maze = (self.cells.width, self.cells.height);
         let whole = Camera::whole(maze, screen);
         let Some(track) = &self.track else { return whole };

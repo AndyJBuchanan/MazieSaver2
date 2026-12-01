@@ -1,0 +1,170 @@
+
+// ---- 3D ----
+//
+// Walls stand on everything outside the passages of `square_shape`. Each pixel
+// casts a ray down through the layer between the wall tops and the floor,
+// stepping cell by cell. Within a cell the passages are rectangles, so where the
+// ray meets a wall is calculated exactly. (Stepping along it by the shape's
+// distance missed faces seen almost edge on. Round shapes will have to.)
+//
+// x and y are the maze's own, in cells; z is up. A rim outside the maze makes
+// the outer walls as thick as the inner ones: cells just outside take their
+// neighbour's shape, which is wall except where it opens.
+
+// Toward the light, from the south west: south faces are seen most.
+const LIGHT: vec2<f32> = vec2<f32>(-0.5, 0.866);
+const MAX_CELLS: i32 = 8;
+
+// The cell of the maze nearest to `c`.
+fn nearest(c: vec2<i32>) -> vec2<i32> {
+    return clamp(c, vec2<i32>(0), vec2<i32>(textureDimensions(cells)) - 1);
+}
+
+// How far a ray, inside a cell's passages at `reach`, stays inside them, and
+// which way the face where it leaves them looks.
+struct Run {
+    reach: f32,
+    normal: vec2<f32>,
+}
+
+// Carry `run` on through one rectangle, if the ray is in it there.
+fn through(run: Run, origin: vec2<f32>, way: vec2<f32>, lo: vec2<f32>, hi: vec2<f32>) -> Run {
+    let a = (lo - origin) / way;
+    let b = (hi - origin) / way;
+    let first = min(a, b);
+    let last = max(a, b);
+    let into = max(first.x, first.y);
+    let out = min(last.x, last.y);
+    if (into > run.reach + 1e-4 || out <= run.reach) {
+        return run;
+    }
+    var normal = vec2<f32>(0.0, -sign(way.y));
+    if (last.x < last.y) {
+        normal = vec2<f32>(-sign(way.x), 0.0);
+    }
+    return Run(out, normal);
+}
+
+// Through the rectangles of `square_shape` for the cell at `c`: a centre square
+// and an arm to each open side. `normal` is for a ray stopped where it starts.
+fn along_passages(c: vec2<i32>, open: u32, origin: vec2<f32>, way: vec2<f32>, start: f32, normal: vec2<f32>) -> Run {
+    let h = 0.5 - view.inset;
+    let m = vec2<f32>(c) + 0.5;
+    var run = Run(start, normal);
+    // A ray goes through at most three of them in turn.
+    for (var i = 0; i < 3; i++) {
+        run = through(run, origin, way, m - h, m + h);
+        if ((open & LEFT) != 0u) { run = through(run, origin, way, m + vec2<f32>(-1.0, -h), m + vec2<f32>(0.0, h)); }
+        if ((open & RIGHT) != 0u) { run = through(run, origin, way, m + vec2<f32>(0.0, -h), m + vec2<f32>(1.0, h)); }
+        if ((open & TOP) != 0u) { run = through(run, origin, way, m + vec2<f32>(-h, -1.0), m + vec2<f32>(h, 0.0)); }
+        if ((open & BOTTOM) != 0u) { run = through(run, origin, way, m + vec2<f32>(-h, 0.0), m + vec2<f32>(h, 1.0)); }
+    }
+    return run;
+}
+
+fn solid_floor(p: vec2<f32>) -> vec3<f32> {
+    let c = nearest(vec2<i32>(floor(p)));
+    let texel = textureLoad(cells, c, 0);
+    let value = texel.r;
+    let f = clamp(p - vec2<f32>(c), vec2<f32>(0.0), vec2<f32>(1.0));
+    let reached = (value & REACHED) != 0u;
+    let plain = unvisited_colour(reached, f32(texel.g) / 255.0, view.floor_colour.rgb);
+    return floor_colour_at(c, f - 0.5, value & 15u, state_at(c, f, value), plain, 0.5 - view.inset);
+}
+
+fn side_colour(normal: vec2<f32>) -> vec3<f32> {
+    return view.wall.rgb * (0.42 + 0.35 * max(dot(normal, LIGHT), 0.0));
+}
+
+fn trace(origin: vec3<f32>, dir: vec3<f32>) -> vec3<f32> {
+    let black = vec3<f32>(0.0);
+    // The ray always runs downwards.
+    let top = (origin.z - view.lens.w) / -dir.z;
+    let ground = origin.z / -dir.z;
+
+    // Nothing stands outside the rim.
+    let size = vec2<f32>(textureDimensions(cells));
+    let way = select(dir.xy, vec2<f32>(1e-6), abs(dir.xy) < vec2<f32>(1e-6));
+    let a = (-view.inset - origin.xy) / way;
+    let b = (size + view.inset - origin.xy) / way;
+    let enter = max(min(a.x, b.x), min(a.y, b.y));
+    let leave = min(max(a.x, b.x), max(a.y, b.y));
+    let start = max(top, enter);
+    let end = min(ground, leave);
+    if (start >= end) {
+        return black;
+    }
+
+    let first = floor(origin.xy + way * (start + 1e-4));
+    var c = vec2<i32>(clamp(first, vec2<f32>(-1.0), size));
+    let step_to = vec2<i32>(sign(way));
+    // How far along the ray each next cell edge is, and the spacing after that.
+    var next = (vec2<f32>(c + max(step_to, vec2<i32>(0))) - origin.xy) / way;
+    let spacing = abs(1.0 / way);
+    var t = start;
+    // The face a ray would be stopped by where it starts: the outer one.
+    var facing = vec2<f32>(0.0, -sign(way.y));
+    if (min(a.x, b.x) > min(a.y, b.y)) {
+        facing = vec2<f32>(-sign(way.x), 0.0);
+    }
+
+    for (var i = 0; i < MAX_CELLS; i++) {
+        let exit = min(min(next.x, next.y), end);
+        let near = nearest(c);
+        let open = textureLoad(cells, near, 0).r & 15u;
+        let run = along_passages(near, open, origin.xy, way, t, facing);
+        if (run.reach < exit - 1e-4) {
+            if (run.reach <= top) {
+                return view.wall.rgb;
+            }
+            return side_colour(run.normal);
+        }
+        t = exit;
+        if (exit >= end) {
+            break;
+        }
+        if (next.x < next.y) {
+            c.x += step_to.x;
+            next.x += spacing.x;
+            facing = vec2<f32>(-sign(way.x), 0.0);
+        } else {
+            c.y += step_to.y;
+            next.y += spacing.y;
+            facing = vec2<f32>(0.0, -sign(way.y));
+        }
+        if (any(c < vec2<i32>(-1)) || any(c > vec2<i32>(size))) {
+            return black;
+        }
+    }
+    // Out through the side of the maze, or down to the floor.
+    if (leave < ground) {
+        return black;
+    }
+    return solid_floor(origin.xy + dir.xy * ground);
+}
+
+// The colour seen through a point of the screen.
+fn look(pixel: vec2<f32>) -> vec3<f32> {
+    let sine = view.eye.z;
+    let cosine = view.eye.w;
+    let focal = view.lens.z;
+    // Far enough back that a cell at the point looked at is `cell_px` pixels.
+    let back = focal / view.cell_px;
+    let origin = vec3<f32>(view.eye.x, view.eye.y + back * sine, back * cosine);
+    let forward = vec3<f32>(0.0, -sine, -cosine);
+    let right = vec3<f32>(1.0, 0.0, 0.0);
+    let down = vec3<f32>(0.0, cosine, -sine);
+    let from_middle = pixel - view.lens.xy * 0.5;
+    let dir = normalize(forward * focal + right * from_middle.x + down * from_middle.y);
+    return trace(origin, dir);
+}
+
+// Four rays a pixel, set at a slant, to smooth the edges.
+@fragment
+fn fs_solid(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
+    var sum = look(pos.xy + vec2<f32>(-0.125, -0.375));
+    sum += look(pos.xy + vec2<f32>(0.375, -0.125));
+    sum += look(pos.xy + vec2<f32>(0.125, 0.375));
+    sum += look(pos.xy + vec2<f32>(-0.375, 0.125));
+    return vec4<f32>(sum * 0.25, 1.0);
+}

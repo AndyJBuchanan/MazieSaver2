@@ -21,6 +21,10 @@ struct View {
     idle: vec4<f32>,        // unvisited pipes and neon lines
     near: vec4<f32>,        // build colour at the entrance
     far: vec4<f32>,         // and at the cell farthest from it
+    lens: vec4<f32>,        // 3D: screen width and height, focal length in
+                            // pixels, wall height in cells
+    eye: vec4<f32>,         // 3D: point looked at in cells, sine and cosine of
+                            // the tilt
 }
 
 @group(0) @binding(0) var<uniform> view: View;
@@ -262,6 +266,14 @@ fn floor_colour_at(c: vec2<i32>, q: vec2<f32>, open: u32, state: u32, unvisited:
     return colour;
 }
 
+// The solver state at a point of a cell, the head taken into account.
+fn state_at(c: vec2<i32>, f: vec2<f32>, value: u32) -> u32 {
+    if (is_head(c) && head_covers(f)) {
+        return u32(view.style.y);
+    }
+    return (value & STATE) >> 4u;
+}
+
 // ---- Camera and shading ----
 
 @fragment
@@ -276,14 +288,11 @@ fn fs(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
     let open = value & 15u;
     let f = fract(p);
     let q = f - 0.5;
-    var state = (value & STATE) >> 4u;
+    let state = state_at(c, f, value);
     let reached = (value & REACHED) != 0u;
     let shade = f32(texel.g) / 255.0;
     let floored = unvisited_colour(reached, shade, view.floor_colour.rgb);
     let tube = unvisited_colour(reached, shade, view.idle.rgb);
-    if (is_head(c) && head_covers(f)) {
-        state = u32(view.style.y);
-    }
 
     var colour: vec3<f32>;
     switch u32(view.style.x) {

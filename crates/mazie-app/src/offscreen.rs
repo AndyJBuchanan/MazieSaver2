@@ -1,6 +1,8 @@
 //! Drawing without a window: timing, and pictures for checking the output.
 
-use mazie_render::{Choices, Phase, Screen, Show, Solve, Style, View, request_device, wgpu};
+use mazie_render::{
+    Choices, Dimension, Phase, Screen, Show, Solve, Style, View, request_device, wgpu,
+};
 use std::time::Instant;
 
 const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
@@ -23,7 +25,28 @@ fn gpu() -> Result<(wgpu::Adapter, wgpu::Device, wgpu::Queue), String> {
     request_device(&instance, None)
 }
 
-/// Time whole frames (animation step, upload, draw, wait for the GPU).
+/// Average milliseconds over 300 frames: animation step, upload, draw and wait
+/// for the GPU.
+fn time_frames(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    show: &mut Show,
+    view: &wgpu::TextureView,
+    screen: (u32, u32),
+) -> Result<f64, String> {
+    let frames = 300;
+    let started = Instant::now();
+    for _ in 0..frames {
+        show.advance(device, 1.0 / 60.0);
+        let mut encoder = device.create_command_encoder(&Default::default());
+        show.draw(queue, &mut encoder, view, screen);
+        queue.submit([encoder.finish()]);
+        device.poll(wgpu::PollType::wait_indefinitely()).map_err(|e| e.to_string())?;
+    }
+    Ok(started.elapsed().as_secs_f64() * 1e3 / frames as f64)
+}
+
+/// Time whole frames.
 pub fn bench() -> Result<(), String> {
     let (adapter, device, queue) = gpu()?;
     let info = adapter.get_info();
@@ -49,6 +72,7 @@ pub fn bench() -> Result<(), String> {
                 solve: (!following).then_some(Solve::Every),
                 view: following.then_some(View::Follow),
                 layout: None,
+                dimension: None,
             };
             let mut show = Show::new(&device, FORMAT, screen, choices, 1);
             if building {
@@ -57,16 +81,7 @@ pub fn bench() -> Result<(), String> {
             if following {
                 show.skip_to(Phase::Solve, 0.5);
             }
-            let frames = 300;
-            let started = Instant::now();
-            for _ in 0..frames {
-                show.advance(&device, 1.0 / 60.0);
-                let mut encoder = device.create_command_encoder(&Default::default());
-                show.draw(&queue, &mut encoder, &view, (sw, sh));
-                queue.submit([encoder.finish()]);
-                device.poll(wgpu::PollType::wait_indefinitely()).map_err(|e| e.to_string())?;
-            }
-            *time = started.elapsed().as_secs_f64() * 1e3 / frames as f64;
+            *time = time_frames(&device, &queue, &mut show, &view, (sw, sh))?;
             if !following {
                 size = show.size();
             }
@@ -81,6 +96,22 @@ pub fn bench() -> Result<(), String> {
             times[1],
             times[2]
         );
+    }
+    // The same maze followed flat and in 3D.
+    for dimension in Dimension::ALL {
+        let choices = Choices {
+            style: Some(Style::Walls),
+            palette: Some(0),
+            animate_build: Some(false),
+            solve: Some(Solve::Route),
+            view: Some(View::Follow),
+            dimension: Some(dimension),
+            ..Default::default()
+        };
+        let mut show = Show::new(&device, FORMAT, screen, choices, 1);
+        show.skip_to(Phase::Solve, 0.5);
+        let time = time_frames(&device, &queue, &mut show, &view, (sw, sh))?;
+        println!("followed route {} at {sw}x{sh}: {time:.2} ms per frame", dimension.name());
     }
     Ok(())
 }

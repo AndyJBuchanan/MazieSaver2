@@ -10,6 +10,8 @@ use crate::view::Camera;
 const CELLS_ACROSS: f64 = 24.0;
 /// The aim is averaged over this many cells each way.
 const WINDOW: f64 = 6.0;
+/// How far the 3D view leans from straight down, in radians (25 degrees).
+pub(crate) const TILT: f32 = 0.436;
 /// How far past the maze's edge the view may show, in cells.
 const MARGIN: f64 = 1.0;
 /// The camera starts slowing this many cells before it stops at an edge.
@@ -71,7 +73,7 @@ impl Track {
             let half = px as f64 / cell_px / 2.0;
             limit(x, half - MARGIN, size as f64 - half + MARGIN, size as f64 / 2.0) as f32
         });
-        Camera { centre, cell_px: cell_px as f32, snap: false }
+        Camera { centre, cell_px: cell_px as f32, snap: false, tilt: 0.0 }
     }
 }
 
@@ -106,7 +108,7 @@ pub(crate) fn between(a: Camera, b: Camera, t: f64) -> Camera {
     let span = 1.0 / a.cell_px - 1.0 / b.cell_px;
     let k = if span.abs() < 1e-6 { t } else { (1.0 / a.cell_px - 1.0 / cell_px) / span };
     let centre = std::array::from_fn(|i| a.centre[i] + (b.centre[i] - a.centre[i]) * k);
-    Camera { centre, cell_px, snap: false }
+    Camera { centre, cell_px, snap: false, tilt: 0.0 }
 }
 
 #[cfg(test)]
@@ -152,7 +154,7 @@ mod tests {
     #[test]
     fn zoom_starts_whole_and_ends_close() {
         let a = Camera::whole((80, 50), (2940, 1846));
-        let b = Camera { centre: [10.0, 12.0], cell_px: 122.5, snap: false };
+        let b = Camera { centre: [10.0, 12.0], cell_px: 122.5, snap: false, tilt: 0.0 };
         let start = between(a, b, 0.0);
         assert_eq!((start.centre, start.cell_px, start.snap), (a.centre, a.cell_px, true));
         let end = between(a, b, 1.0);

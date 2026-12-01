@@ -126,6 +126,25 @@ impl View {
     }
 }
 
+/// Flat, or walls standing up from the floor.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Dimension {
+    Flat,
+    /// So far only walls, followed; never picked at random.
+    Solid,
+}
+
+impl Dimension {
+    pub const ALL: [Dimension; 2] = [Dimension::Flat, Dimension::Solid];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Dimension::Flat => "2d",
+            Dimension::Solid => "3d",
+        }
+    }
+}
+
 /// The screen being drawn on.
 #[derive(Clone, Copy, Debug)]
 pub struct Screen {
@@ -148,6 +167,9 @@ pub struct Choices {
     /// Picked at random only on a large enough screen, with no cell size given.
     pub view: Option<View>,
     pub layout: Option<Layout>,
+    /// Flat unless given. In 3D the style, view and solve default to what has
+    /// been tried: walls, following the route.
+    pub dimension: Option<Dimension>,
 }
 
 /// Everything about one maze. The seed also gives the maze itself.
@@ -165,6 +187,7 @@ pub struct Recipe {
     pub solve: Solve,
     pub view: View,
     pub layout: Layout,
+    pub dimension: Dimension,
     /// One bit per hand-picked palette shown since the last full round.
     used_palettes: u32,
 }
@@ -177,6 +200,16 @@ impl Recipe {
     /// its seed with the choices forced.
     pub fn pick(seed: u64, screen: Screen, choices: Choices, previous: Option<&Recipe>) -> Recipe {
         let stream = |key: u64| Rng::new(seed ^ (key << 32));
+        let dimension = choices.dimension.unwrap_or(Dimension::Flat);
+        let choices = match dimension {
+            Dimension::Flat => choices,
+            Dimension::Solid => Choices {
+                style: choices.style.or(Some(Style::Walls)),
+                view: choices.view.or(Some(View::Follow)),
+                solve: choices.solve.or(Some(Solve::Route)),
+                ..choices
+            },
+        };
 
         let mut rng = stream(1);
         let style = choices.style.unwrap_or_else(|| loop {
@@ -276,6 +309,7 @@ impl Recipe {
             layout: choices
                 .layout
                 .unwrap_or_else(|| Layout::ALL[stream(7).below(Layout::ALL.len())]),
+            dimension,
             used_palettes,
         }
     }
@@ -287,7 +321,7 @@ impl Recipe {
 
     pub fn describe(&self) -> String {
         format!(
-            "seed {} style {} cell {} palette {} build {} solve {} view {} layout {}",
+            "seed {} style {} cell {} palette {} build {} solve {} view {} layout {} dimension {}",
             self.seed,
             self.style.name(),
             self.cell,
@@ -295,7 +329,8 @@ impl Recipe {
             if self.animate_build { "animated" } else { "instant" },
             self.solve.name(),
             self.view.name(),
-            self.layout.name()
+            self.layout.name(),
+            self.dimension.name()
         )
     }
 }
@@ -435,6 +470,7 @@ mod tests {
             solve: Some(Solve::Shown),
             view: None,
             layout: Some(Layout::Web),
+            dimension: None,
         };
         let r = Recipe::pick(1, SCREEN, choices, None);
         assert_eq!((r.style, r.cell, r.palette, r.solve), (Style::Pipes, 40, PALETTES[2], Solve::Shown));
@@ -460,6 +496,7 @@ mod tests {
                 solve: Some(r.solve),
                 view: Some(r.view),
                 layout: Some(r.layout),
+                dimension: Some(r.dimension),
             };
             let again = Recipe::pick(seed, SCREEN, choices, None);
             assert_eq!(again.describe(), r.describe());
@@ -516,6 +553,24 @@ mod tests {
             assert_eq!(r.solve, Solve::Every);
             let (w, h) = r.maze_size(SCREEN);
             assert!((38..=42).contains(&w) && (23..=27).contains(&h), "{w}x{h}");
+        }
+    }
+
+    #[test]
+    fn solid_is_only_picked_when_asked_for() {
+        let mut previous = None;
+        for seed in 0..500 {
+            let r = Recipe::pick(seed, SCREEN, Choices::default(), previous.as_ref());
+            assert_eq!(r.dimension, Dimension::Flat);
+            previous = Some(r);
+        }
+        let choices = Choices { dimension: Some(Dimension::Solid), ..Default::default() };
+        for seed in 0..100 {
+            let r = Recipe::pick(seed, SCREEN, choices, None);
+            assert_eq!(
+                (r.dimension, r.style, r.view, r.solve),
+                (Dimension::Solid, Style::Walls, View::Follow, Solve::Route)
+            );
         }
     }
 
