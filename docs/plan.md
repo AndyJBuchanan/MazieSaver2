@@ -581,6 +581,50 @@ Pipes only. Watched and accepted: no difference in looks can be seen.
 - The other 3D styles and the flat views are unchanged (36 pictures compared).
 - Boxes 16 times wider than needed changed no pixel, so their size is not tight.
 
+- Timed again later with the Mac quiet (no busy `smbd` or screensaver hosts),
+  8 alternating rounds: B takes 18% off the whole maze (17.5 to 14.3 ms) and 15%
+  off following (12.3 to 10.4 ms). These replace the times above, which were
+  about 40% high for both builds.
+
+### Overhead 3D pipes for whole-maze rounds (proposed 1 December 2026, not agreed)
+
+Aim: whole-maze pipe rounds drawn in 3D, seen straight overhead, so that 3D
+pipes can replace 2D ones.
+
+Found beforehand, with no code changed (a followed round already starts and ends
+on this view, so `--cell N --phase hold` shows it):
+
+- It draws correctly at 24 and 40 pixel cells. Away from the middle the
+  perspective shows the sides of pipes and the end faces of collars.
+- Off screen at 2940x1846, built maze, 3 rounds: 24 pixel cells 16.5 to 18.3 ms
+  a frame, 32 pixels 13.8 to 15.4, 40 pixels 12.0 to 13.1, 56 pixels 9.1 to 9.8.
+  Whole-maze pipe cells run from 24 to 56 pixels on this screen. Windows have run
+  faster than off screen, so 60 frames a second looks likely; not watched.
+- 3D has no joint collars, which flat pipes have. They were never asked for.
+
+Steps:
+
+1. **Allow it when asked for.** `--dimension 3d --view whole`, with any solve,
+   including the answer only shown (which then means the whole view). Changes:
+   the refusal in `mazie-app/src/main.rs`, the 3D defaults in `Recipe::pick`, a
+   test. 3D with no view given stays followed. No shader or camera change is
+   expected. Other styles would be allowed too, but only pipes judged.
+2. **Watch** full screen: building, each way of solving, and the smallest and
+   largest cells. Judge the look (perspective at the edges, small cells) and the
+   frame rate. A change of lens would also alter the start and end of followed
+   rounds, so only if the watch calls for it.
+3. **Make random pipes 3D**, whole and followed, with `--dimension 2d` still
+   giving flat ones. Needs the decision below. The flat pipe code stays.
+4. **Try the screensaver:** whole-maze rounds, the small preview, and the pause
+   when 3D pipes are first shown.
+
+Checks: 2D and followed 3D pictures unchanged; missed pixels at 24 pixel cells.
+
+To decide before step 3: there is still no way to tell whether a machine can
+manage 3D. Either make pipes 3D on every Mac now (only an M5 has been tried; the
+build is Apple silicon only), or keep step 3 until that is settled. Suggested:
+decide after the step 2 watch.
+
 ## Round 1, as built
 
 Done: first commit, recipes and sequencer, renderer rework, random cell size,
