@@ -300,6 +300,69 @@ fn tube_distance(q: vec2<f32>, z: f32, open: u32) -> f32 {
     return pipe_distance(q, z, open);
 }
 
+// ---- Skipping empty space ----
+
+// Longer than any ray stays over a cell, for the ways a box has no end: there
+// only the cell's edges stop a ray.
+const OPEN_END: f32 = 4.0;
+
+// Widen `found`, the stretch of a ray near pipes, by its stretch inside one
+// box, as far as that is `within`. A stretch is empty when it ends before it
+// starts. `start` and `per` are the ray's start and one over its direction.
+fn with_box(found: vec2<f32>, start: vec3<f32>, per: vec3<f32>, within: vec2<f32>, lo: vec3<f32>, hi: vec3<f32>) -> vec2<f32> {
+    let a = (lo - start) * per;
+    let b = (hi - start) * per;
+    let first = min(a, b);
+    let last = max(a, b);
+    let into = max(within.x, max(first.x, max(first.y, first.z)));
+    let out = min(within.y, min(last.x, min(last.y, last.z)));
+    if (into > out) {
+        return found;
+    }
+    return vec2<f32>(min(found.x, into), max(found.y, out));
+}
+
+// The stretch of a ray, over a cell, that comes within `margin` of boxes round
+// its pipes: one along each way its centre lines run, which covers bends too,
+// and one round a dead end's collar. Nothing of the pipes is outside them.
+fn near_pipes(start: vec3<f32>, per: vec3<f32>, open: u32, within: vec2<f32>, margin: f32) -> vec2<f32> {
+    let w = PIPE + margin;
+    let dead_end = countOneBits(open) == 1u;
+    // How far a line reaches towards a closed side: round past the middle,
+    // but cut flat there at a dead end.
+    var stop = w;
+    if (dead_end) {
+        stop = margin;
+    }
+    var left = select(stop, OPEN_END, (open & LEFT) != 0u);
+    var right = select(stop, OPEN_END, (open & RIGHT) != 0u);
+    var top = select(stop, OPEN_END, (open & TOP) != 0u);
+    var bottom = select(stop, OPEN_END, (open & BOTTOM) != 0u);
+    var found = vec2<f32>(within.y + 1.0, within.x - 1.0);
+    if ((open & (LEFT | RIGHT)) != 0u) {
+        found = with_box(found, start, per, within, vec3<f32>(-left, -w, AXIS - w), vec3<f32>(right, w, AXIS + w));
+    }
+    if ((open & (TOP | BOTTOM)) != 0u) {
+        found = with_box(found, start, per, within, vec3<f32>(-w, -top, AXIS - w), vec3<f32>(w, bottom, AXIS + w));
+    }
+    if (dead_end) {
+        // From the middle, END_DEPTH back from the open side.
+        let r = COLLAR + margin;
+        left = select(margin, END_DEPTH + margin, open == RIGHT);
+        right = select(margin, END_DEPTH + margin, open == LEFT);
+        top = select(margin, END_DEPTH + margin, open == BOTTOM);
+        bottom = select(margin, END_DEPTH + margin, open == TOP);
+        var lo = vec3<f32>(-left, -r, AXIS - r);
+        var hi = vec3<f32>(right, r, AXIS + r);
+        if (open == TOP || open == BOTTOM) {
+            lo = vec3<f32>(-r, -top, AXIS - r);
+            hi = vec3<f32>(r, bottom, AXIS + r);
+        }
+        found = with_box(found, start, per, within, lo, hi);
+    }
+    return found;
+}
+
 // Tubes lie within their own cells, so the ray is followed cell by cell and
 // only the tubes of the cell it is over are tried.
 fn trace_tubes(origin: vec3<f32>, dir: vec3<f32>) -> vec3<f32> {
@@ -327,20 +390,35 @@ fn trace_tubes(origin: vec3<f32>, dir: vec3<f32>) -> vec3<f32> {
         // A cell with no way open yet has no tube.
         if (open != 0u) {
             let middle = vec2<f32>(c) + 0.5;
-            for (var j = 0; j < TUBE_STEPS; j++) {
+            // Only the stretch of the ray near a pipe is stepped along. Near
+            // is as near as counts as meeting it, where that is farthest.
+            var stop = exit;
+            var tries = TUBE_STEPS;
+            if (STYLE == PIPES) {
+                let start = origin - vec3<f32>(middle, 0.0);
+                let per = 1.0 / vec3<f32>(way, dir.z);
+                let stretch = near_pipes(start, per, open, vec2<f32>(t, exit), 0.25 * exit / view.lens.z);
+                if (stretch.x > stretch.y) {
+                    tries = 0;
+                } else {
+                    t = stretch.x;
+                    stop = stretch.y;
+                }
+            }
+            for (var j = 0; j < tries; j++) {
                 let p = origin + dir * t;
                 let d = tube_distance(p.xy - middle, p.z, open);
                 // Within a quarter of a pixel of a tube is on it.
-                if (d < 0.25 * t / view.lens.z || (j == TUBE_STEPS - 1 && t < exit)) {
+                if (d < 0.25 * t / view.lens.z || (j == TUBE_STEPS - 1 && t < stop)) {
                     if (STYLE == NEON) {
                         return neon_colour(p, c, dir);
                     }
                     return pipe_colour(p, c, dir);
                 }
-                if (t >= exit) {
+                if (t >= stop) {
                     break;
                 }
-                t = min(t + d, exit);
+                t = min(t + d, stop);
             }
         }
         t = exit;

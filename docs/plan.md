@@ -553,6 +553,34 @@ perceptible.
 - The other styles' pictures are unchanged (18 compared).
 - Pipes now need two pipelines, so the first showing may pause twice as long.
 
+### Speed, part 2: skipping empty space (1 December 2026)
+
+Pipes only. Watched and accepted: no difference in looks can be seen.
+
+- Window at 2940x1846, slow maze, one run each over a whole round: B showed 60
+  frames a second every second after the first. The old build showed 59 and 58
+  early on, then 60. The aim is met for this maze on this Mac.
+- The old build had dipped to 51 to 59 in earlier runs. Background processes (a
+  busy `smbd`, screensaver hosts) may be why; not tested.
+
+- Before stepping through a cell, the ray is tried against boxes round the pipes:
+  one along each way the centre lines run, and one round a dead end's collar,
+  each grown by the distance that counts as a hit.
+- Two versions were built. A only skips cells whose boxes the ray misses. B also
+  starts and stops stepping at the boxes, and is the one in the code.
+- Slow maze at 2940x1846, off screen, two sets of 8 alternating rounds, median of
+  the ratios within a round: B takes 13 to 17% off the whole maze (about 24.8 to
+  21.0 ms) and 11 to 17% off following (about 16.9 to 14.7 ms). A gained
+  nothing, though a count of distance tries had suggested 30 to 40% fewer. So
+  tries by rays that miss are not what sets the time; why is not known.
+- A differs from before only where a ray ran out of steps beside a pipe without
+  meeting it, which was drawn as pipe (232 pixels of one picture). With that
+  rule taken out of both, the pictures are the same.
+- Against a finely stepped reference, over 12 pictures at 2940x1912, missed
+  pixels were 547 before, 463 for A and 473 for B.
+- The other 3D styles and the flat views are unchanged (36 pictures compared).
+- Boxes 16 times wider than needed changed no pixel, so their size is not tight.
+
 ## Round 1, as built
 
 Done: first commit, recipes and sequencer, renderer rework, random cell size,
