@@ -130,7 +130,7 @@ impl View {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Dimension {
     Flat,
-    /// So far only followed; never picked at random.
+    /// Never picked at random.
     Solid,
 }
 
@@ -167,8 +167,8 @@ pub struct Choices {
     /// Picked at random only on a large enough screen, with no cell size given.
     pub view: Option<View>,
     pub layout: Option<Layout>,
-    /// Flat unless given. In 3D the style and view default to what has been
-    /// tried: walls, followed.
+    /// Flat unless given. In 3D the style defaults to walls, and the view to
+    /// followed, or whole if the answer is only shown.
     pub dimension: Option<Dimension>,
 }
 
@@ -201,11 +201,13 @@ impl Recipe {
     pub fn pick(seed: u64, screen: Screen, choices: Choices, previous: Option<&Recipe>) -> Recipe {
         let stream = |key: u64| Rng::new(seed ^ (key << 32));
         let dimension = choices.dimension.unwrap_or(Dimension::Flat);
+        // Following has nothing to follow if the answer is only shown.
+        let solid_view = if choices.solve == Some(Solve::Shown) { View::Whole } else { View::Follow };
         let choices = match dimension {
             Dimension::Flat => choices,
             Dimension::Solid => Choices {
                 style: choices.style.or(Some(Style::Walls)),
-                view: choices.view.or(Some(View::Follow)),
+                view: choices.view.or(Some(solid_view)),
                 ..choices
             },
         };
@@ -572,6 +574,20 @@ mod tests {
             every += (r.solve == Solve::Every) as u32;
         }
         assert!((30..70).contains(&every), "{every}");
+    }
+
+    #[test]
+    fn solid_can_show_the_whole_maze() {
+        let solid = Choices { dimension: Some(Dimension::Solid), ..Default::default() };
+        for solve in Solve::ALL {
+            let choices = Choices { view: Some(View::Whole), solve: Some(solve), ..solid };
+            let r = Recipe::pick(1, SCREEN, choices, None);
+            assert_eq!((r.dimension, r.view, r.solve), (Dimension::Solid, View::Whole, solve));
+        }
+        // An answer only shown needs no view given.
+        let choices = Choices { solve: Some(Solve::Shown), ..solid };
+        let r = Recipe::pick(1, SCREEN, choices, None);
+        assert_eq!((r.view, r.solve), (View::Whole, Solve::Shown));
     }
 
     #[test]

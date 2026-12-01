@@ -586,7 +586,9 @@ Pipes only. Watched and accepted: no difference in looks can be seen.
   off following (12.3 to 10.4 ms). These replace the times above, which were
   about 40% high for both builds.
 
-### Overhead 3D pipes for whole-maze rounds (proposed 1 December 2026, not agreed)
+### Overhead 3D pipes for whole-maze rounds (proposed 1 December 2026)
+
+Steps 1 and 2 agreed 1 December 2026; steps 3 and 4 are the outline.
 
 Aim: whole-maze pipe rounds drawn in 3D, seen straight overhead, so that 3D
 pipes can replace 2D ones.
@@ -611,7 +613,8 @@ Steps:
    expected. Other styles would be allowed too, but only pipes judged.
 2. **Watch** full screen: building, each way of solving, and the smallest and
    largest cells. Judge the look (perspective at the edges, small cells) and the
-   frame rate. A change of lens would also alter the start and end of followed
+   frame rate. Also take stills at 12 pixel cells, about what the small preview
+   would use. A change of lens would also alter the start and end of followed
    rounds, so only if the watch calls for it.
 3. **Make random pipes 3D**, whole and followed, with `--dimension 2d` still
    giving flat ones. Needs the decision below. The flat pipe code stays.
@@ -624,6 +627,26 @@ To decide before step 3: there is still no way to tell whether a machine can
 manage 3D. Either make pipes 3D on every Mac now (only an M5 has been tried; the
 build is Apple silicon only), or keep step 3 until that is settled. Suggested:
 decide after the step 2 watch.
+
+### Overhead 3D pipes, step 1: as built (1 December 2026)
+
+Watched and accepted: 3D pipes look great and flat ones pretty bad. Andy wants
+no more 2D pipes.
+
+- Window at 2940x1846, seeds 12 and 13: 3D held 60 frames a second at 24 pixel
+  cells with all three ways of solving, and at 56 searching every step, with a
+  rare 59. Flat also held 60.
+- As planned: no shader or camera change.
+- 33 pictures (all five styles flat and followed 3D, and the end of a followed
+  round against the same maze asked for whole) are unchanged.
+- Against a finely stepped reference, over 12 pictures at 2940x1912 of the whole
+  maze, missed pixels were 1175 at 24 pixel cells, 857 at 56 and 1406 at 12. The
+  worst places looked at (24 and 12) are collar edges seen almost edge on, drawn
+  a little heavier. No holes seen. Counted with `build/tools/missed-whole.sh`.
+- Off screen at 2940x1846, Mac quiet, 3 rounds, mid solve: 3D 18 ms a frame at
+  24 pixel cells, 14.5 at 32, 12.3 at 40 and 9.3 at 56; flat 0.7.
+- A still at preview size (300x190, 12 pixel cells) reads well, more clearly
+  than flat.
 
 ## Round 1, as built
 
