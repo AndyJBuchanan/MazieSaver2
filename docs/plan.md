@@ -404,7 +404,7 @@ Watched and accepted; caves liked very much.
 - Full screen windows of lines and caves held 60 frames a second after the first.
 - Pipes and neon are still refused in 3D (step 3b).
 
-### Step 3b: pipes and neon (proposed 1 December 2026, not yet agreed)
+### Step 3b: pipes and neon (agreed 1 December 2026)
 
 1. First, a separate shader for each type from the same source, so that none
    pays for the others' code. Judge by alternating benchmark runs; drop it if
@@ -421,6 +421,21 @@ at 2940x1912 (seeds 12, 5, 7, 21; `--at` 0.02, 0.5, 0.98), then again with the
 shader changed to step very finely and meet only inside solid. Count pixels more
 than 40 levels from the reference and more than 24 outside the range of its 3x3
 neighbourhood.
+
+### Step 3b, part 1: a pipeline per style, as built (1 December 2026)
+
+- The tile type is a shader constant (`override STYLE` in `solid.wgsl`), set
+  when a 3D pipeline is made, in place of separate shader sources. Each is made
+  when its style is first shown. The flat shader is unchanged.
+- Followed route at 3840x2160, 24 alternating rounds, against the same round
+  before the change: walls 6% faster, lines 7%, caves 5%. Median walls 11.1 ms
+  (was 12.4). Deleting the cave code by hand also gave 6% for walls, and the
+  step 2 build 7%, so the loss from step 3a is all but won back.
+- Making a 3D pipeline takes 110 to 200 ms the first time, and under 1 ms once
+  Metal has it cached. A first showing at a change of maze may pause that long.
+  Starting up no longer makes the 3D one unless the first maze needs it.
+- 56 pictures (3D walls, lines and caves, and all five 2D styles) are the same
+  as before.
 
 ## Round 1, as built
 

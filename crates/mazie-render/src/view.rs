@@ -59,9 +59,45 @@ impl Camera {
     }
 }
 
+/// Makes the pipelines: the flat one at the start, and a 3D one for each tile
+/// type when it is first shown.
+struct Pipelines {
+    shader: wgpu::ShaderModule,
+    layout: wgpu::PipelineLayout,
+    format: wgpu::TextureFormat,
+}
+
+impl Pipelines {
+    fn make(&self, device: &wgpu::Device, fragment: &str, constants: &[(&str, f64)]) -> wgpu::RenderPipeline {
+        device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("maze"),
+            layout: Some(&self.layout),
+            vertex: wgpu::VertexState {
+                module: &self.shader,
+                entry_point: Some("vs"),
+                compilation_options: Default::default(),
+                buffers: &[],
+            },
+            primitive: Default::default(),
+            depth_stencil: None,
+            multisample: Default::default(),
+            fragment: Some(wgpu::FragmentState {
+                module: &self.shader,
+                entry_point: Some(fragment),
+                compilation_options: wgpu::PipelineCompilationOptions { constants, ..Default::default() },
+                targets: &[Some(self.format.into())],
+            }),
+            multiview_mask: None,
+            cache: None,
+        })
+    }
+}
+
 pub struct MazeView {
+    pipelines: Pipelines,
     flat: wgpu::RenderPipeline,
-    solid: wgpu::RenderPipeline,
+    /// 3D, by tile type.
+    solid: [Option<wgpu::RenderPipeline>; Style::ALL.len()],
     layout: wgpu::BindGroupLayout,
     uniform: wgpu::Buffer,
     texture: wgpu::Texture,
@@ -104,30 +140,8 @@ impl MazeView {
             bind_group_layouts: &[Some(&layout)],
             immediate_size: 0,
         });
-        let pipeline = |fragment| {
-            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                label: Some("maze"),
-                layout: Some(&pipeline_layout),
-                vertex: wgpu::VertexState {
-                    module: &shader,
-                    entry_point: Some("vs"),
-                    compilation_options: Default::default(),
-                    buffers: &[],
-                },
-                primitive: Default::default(),
-                depth_stencil: None,
-                multisample: Default::default(),
-                fragment: Some(wgpu::FragmentState {
-                    module: &shader,
-                    entry_point: Some(fragment),
-                    compilation_options: Default::default(),
-                    targets: &[Some(format.into())],
-                }),
-                multiview_mask: None,
-                cache: None,
-            })
-        };
-        let (flat, solid) = (pipeline("fs"), pipeline("fs_solid"));
+        let pipelines = Pipelines { shader, layout: pipeline_layout, format };
+        let flat = pipelines.make(device, "fs", &[]);
         let uniform = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("view"),
             size: (UNIFORM_FLOATS * 4) as u64,
@@ -136,7 +150,21 @@ impl MazeView {
         });
         let (width, height) = (cells.width, cells.height);
         let (texture, bind_group) = Self::cell_texture(device, &layout, &uniform, width, height);
-        MazeView { flat, solid, layout, uniform, texture, bind_group, width, height, recipe: *recipe }
+        let solid = Default::default();
+        let mut view =
+            MazeView { pipelines, flat, solid, layout, uniform, texture, bind_group, width, height, recipe: *recipe };
+        view.prepare_pipeline(device);
+        view
+    }
+
+    /// Make the pipeline the recipe needs, if there is none yet.
+    fn prepare_pipeline(&mut self, device: &wgpu::Device) {
+        if self.recipe.dimension == Dimension::Solid {
+            let style = self.recipe.style;
+            self.solid[style as usize].get_or_insert_with(|| {
+                self.pipelines.make(device, "fs_solid", &[("STYLE", style as u32 as f64)])
+            });
+        }
     }
 
     fn cell_texture(
@@ -184,6 +212,7 @@ impl MazeView {
                 Self::cell_texture(device, &self.layout, &self.uniform, self.width, self.height);
         }
         self.recipe = *recipe;
+        self.prepare_pipeline(device);
     }
 
     /// Send changed rows and draw into `target`.
@@ -237,7 +266,9 @@ impl MazeView {
         });
         pass.set_pipeline(match self.recipe.dimension {
             Dimension::Flat => &self.flat,
-            Dimension::Solid => &self.solid,
+            Dimension::Solid => {
+                self.solid[self.recipe.style as usize].as_ref().expect("made with the recipe")
+            }
         });
         pass.set_bind_group(0, &self.bind_group, &[]);
         pass.draw(0..3, 0..1);
@@ -300,6 +331,15 @@ mod tests {
     #[test]
     fn cave_width_matches_the_shader() {
         assert!(SHADER.contains(&format!("const CAVE: f32 = {CAVE};")));
+    }
+
+    /// A style's number picks its code in the shader.
+    #[test]
+    fn style_numbers_match_the_shader() {
+        for style in Style::ALL {
+            let line = format!("const {}: u32 = {}u;", style.name().to_uppercase(), style as u32);
+            assert!(SHADER.contains(&line), "no {line}");
+        }
     }
 
     /// The shaders are otherwise only compiled on drawing.

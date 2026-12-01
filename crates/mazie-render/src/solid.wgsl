@@ -11,6 +11,10 @@
 // the outer walls as thick as the inner ones: cells just outside take their
 // neighbour's shape, which is wall except where it opens.
 
+// The tile type, fixed when a pipeline is made: each type has its own, so that
+// none pays for the others' code.
+override STYLE: u32 = 0u;
+
 // Toward the light, from the south west: south faces are seen most.
 const LIGHT: vec2<f32> = vec2<f32>(-0.5, 0.866);
 const MAX_CELLS: i32 = 8;
@@ -134,7 +138,7 @@ fn solid_floor(p: vec2<f32>) -> vec3<f32> {
     let f = clamp(p - vec2<f32>(c), vec2<f32>(0.0), vec2<f32>(1.0));
     let reached = (value & REACHED) != 0u;
     let plain = unvisited_colour(reached, f32(texel.g) / 255.0, view.floor_colour.rgb);
-    let caves = u32(view.style.x) == CAVES;
+    let caves = STYLE == CAVES;
     let half_width = select(0.5 - view.inset, CAVE, caves);
     let colour = floor_colour_at(c, f - 0.5, value & 15u, state_at(c, f, value), plain, half_width);
     let q = p - vec2<f32>(c) - 0.5;
@@ -186,7 +190,7 @@ fn trace(origin: vec3<f32>, dir: vec3<f32>) -> vec3<f32> {
         let near = nearest(c);
         let open = textureLoad(cells, near, 0).r & 15u;
         var run: Run;
-        if (u32(view.style.x) == CAVES) {
+        if (STYLE == CAVES) {
             run = along_cave(near, open, origin.xy, way, t, exit, t == enter, facing);
         } else {
             run = along_passages(near, open, origin.xy, way, t, facing);
