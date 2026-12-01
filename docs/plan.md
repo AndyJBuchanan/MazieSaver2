@@ -750,7 +750,102 @@ machines; no drawing at panel size.
 Round 2: the `tour` build (`build/MazieRound2.zip`) on each machine. M5, Apple's
 host, 2940x1912, about 6 minutes: 60 frames a second in every phase, 2 minutes of
 followed pipes included. Longest gap 93 ms in the first second, then 19 ms. The
-other machines are to come.
+other machines' results are below.
+
+### Round 2: results from the other machines (1 December 2026)
+
+Logs are in `docs/perf/round2`. Every run was started with the Preview button in
+System Settings. The M5's own log shows 60 throughout. The Studio and M1 Max each
+drive a second screen too.
+
+Several instances write to one log without saying which. Each was replayed from
+its first seed and every line matched to one, so the figures are per instance
+(`build/tools/unthread`, which is not in Git: a copy of `beb8314` with a replay
+hook).
+
+| Machine | macOS | Full-screen instances | Flat | 3D still | Followed, all at once | Followed, fewer at once |
+|---|---|---|---|---|---|---|
+| M2 Studio | 26.7.3 | 3: 5120x2880 twice, 2560x1600 | 60 | 60 | 38–43 | 50–60 |
+| M1 Max | 26.7.3 | 3: 3456x2234 twice, 1920x1080 | 59–60 | 58–59 | 33–44 | 47–56 |
+| M2 Air | 26.7.1 | 2: 2940x1912 (1 in a short later run) | 59 | 59 | 31–38 | 59 |
+| iMac19,1 | 15.8.3 | 1 | 31 | 55 | 21–27 | only one |
+
+- Flat mazes and still 3D pipes held 58 to 60 on every Apple silicon machine.
+  The iMac managed 31 for flat mazes and 55 for still 3D pipes.
+- Followed pipes fell to 31 to 44 when all instances followed at once, and held
+  47 to 60 with fewer at once. `tour` made every instance follow at once, which
+  is worse than normal use (about 1 maze in 8).
+- The Studio and M1 Max went to half size under the shared load, and stay so for
+  the rest of the run.
+- M1 Max: full and half size both ran about 42 at the same moments, so something
+  else limited it. Not known what.
+- iMac: flat mazes ran 22 to 40 after its followed round. Heat is suspected, not
+  shown (an earlier cold start gave the same times as a hot one).
+- No flat round was drawn at half size (that round was interleaved lines).
+- The extra instances are explained below. Not explained: the Studio's second
+  screen logs 2560x1600, though Andy calls it 1080p. Not known: whether the M2 Air
+  had a second screen.
+
+### The hidden copy (1 December 2026)
+
+Round 2 showed more full-screen instances than screens on the Studio, M1 Max and
+M2 Air (all Tahoe, started from Preview), and a copy of the saver left drawing,
+unseen, after the screensaver stopped. The M5 (Tahoe) and the iMac (Sequoia) showed
+no extra instance in their round 2 runs, though the M5 later reproduced the cause
+below.
+
+**Cause, found on the M5.** The saver now numbers each instance in the system log
+(`#N pid P`) with its start, stop and window state (logs in
+`docs/perf/hidden-copy`).
+
+- When System Settings shows the Screen Saver page it makes saver instances for
+  its own previews. A preview instance is stopped when Settings quits. The other
+  full-screen one is not: it carries on drawing at 60 frames a second (about 13%
+  CPU) with Settings gone, until the screensaver is next run and stopped. Nothing
+  tells it to stop: `stopAnimation` is never called, its window still exists, and
+  every saver window reports "not visible" (`occlusionState`), as does the
+  window server (the window is a remote view, never listed). The screensaver exits
+  its process on `com.apple.screensaver.willstop`, which Settings never sends.
+- On Tahoe the screensaver proper is hosted by `WallpaperAgent`, not by
+  `ScreenSaverEngine`. Starting it by hot corner alone (no Settings) makes one
+  instance, which ends cleanly at `willstop`.
+- A hot corner start after Settings has been used reuses the same process, so
+  the leftover and the new instance draw together.
+- A hot corner start locks the screen straight away, whether or not Settings was
+  used. The saver gets `willstop` only once the lock screen is passed, not when the
+  mouse moves: it keeps drawing behind the lock screen for about 2 s.
+
+**Fix (commit `54f35cf`, `MazieSaver2View.swift`).** An instance made while System
+Settings was running is orphaned when Settings quits (the `NSWorkspace`
+termination notification, backed up by a poll every second): it stops animating
+and frees its engine. A later `startAnimation` from the host resumes it. An
+instance that had a window and loses it frees its engine and skips drawing.
+Preview instances are left to the host, and the process is not quit.
+
+Tested on the M5 (macOS 26.7.x, one screen), started from the Screen Saver page:
+
+- **A, Settings quit, then wait:** the instance was orphaned within a millisecond
+  of Settings terminating. Nothing more was drawn; 0.0% CPU 3 minutes later.
+  Before the fix it was still drawing at 12.8% after 3 minutes.
+- **B, Settings quit, then hot corner:** the saver showed and kept animating
+  (Andy watched; no doubling seen). Not fixed: the host resumed the orphan and made
+  a new instance, so two copies drew during that run. Which one was on screen is
+  not known.
+- **C, hot corner alone:** one instance, as before the fix.
+
+**Not known or not done.**
+
+- The doubling in B (above). It needs System Settings to have been used first.
+  Keeping orphans stopped would test whether the resumed copy is hidden, but a
+  wrong guess would blank the screen, so it was not tried.
+- Whether the same holds on the Studio, M1 Max and M2 Air. No more testing there
+  was agreed; only the M5 reproduced the cause when tested with logging.
+- Other ways to leave a copy drawing: System Settings crashing, or the pane being
+  opened from another app. Not tried.
+- Who is watching is still not known to the saver in general. The fix is aimed at
+  System Settings only.
+- The earlier workaround, quitting the process on `willstop`, is kept. Its effect
+  on other hosts is not shown.
 
 ## Round 1, as built
 
