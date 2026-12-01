@@ -28,6 +28,25 @@ final class MazieSaver2View: ScreenSaverView
     private var failed = false
     private var ticks = 0
 
+    // Several instances can share one host process (one per screen, plus the
+    // preview), and their log lines are mixed. Each is numbered from 1 in its process.
+    private static var instanceCount = 0
+    private let id: Int = { instanceCount += 1; return instanceCount }()
+
+    // Where this instance is, for the log.
+    private var place: String
+    {
+        let screen = window?.screen.map { "\(Int($0.frame.width))x\(Int($0.frame.height))" } ?? "no screen"
+        let onScreen = window?.occlusionState.contains(.visible) ?? false
+        return "screen \(screen), window \(window != nil), visible \(onScreen), preview \(isPreview), animating \(isAnimating), settings running \(Self.settingsRunning)"
+    }
+
+    private func note(_ what: String)
+    {
+        let pid = ProcessInfo.processInfo.processIdentifier
+        log.notice("#\(self.id, privacy: .public) pid \(pid, privacy: .public) \(what, privacy: .public)")
+    }
+
     override init?(frame: NSRect, isPreview: Bool)
     {
         super.init(frame: frame, isPreview: isPreview)
@@ -42,6 +61,7 @@ final class MazieSaver2View: ScreenSaverView
 
     private func setUp()
     {
+        note("init, \(place)")
         animationTimeInterval = 1.0 / 60.0
         // The Metal layer is a child of the view's own layer, not the view's layer.
         layer = CALayer()
@@ -57,10 +77,73 @@ final class MazieSaver2View: ScreenSaverView
                 self, selector: #selector(willStop),
                 name: Notification.Name("com.apple.screensaver.willstop"), object: nil)
         }
+        watchSettings()
+    }
+
+    // System Settings creates instances for its own previews and, when it quits,
+    // never stops them: they go on drawing, unseen (found on macOS 26, 1 December
+    // 2026). An instance made while Settings was running is orphaned when Settings
+    // quits: it stops drawing and frees its engine. If the host later starts it
+    // again (startAnimation), it resumes. Its process is left running.
+    private static let settingsID = "com.apple.systempreferences"
+    private static var settingsRunning: Bool
+    {
+        !NSRunningApplication.runningApplications(withBundleIdentifier: settingsID).isEmpty
+    }
+    private var bornWithSettings = false
+    private var pollSaw = false
+    private var poll: Timer?
+    private var orphaned = false
+    private var hadWindow = false
+
+    private func orphanIfSettingsGone(_ why: String)
+    {
+        if bornWithSettings && !isPreview && !orphaned && !Self.settingsRunning { orphan(why) }
+    }
+
+    private func orphan(_ why: String)
+    {
+        orphaned = true
+        note("orphaned: \(why), \(place)")
+        stopAnimation()
+    }
+
+    private func watchSettings()
+    {
+        pollSaw = Self.settingsRunning
+        bornWithSettings = pollSaw
+        note("settings running \(pollSaw) at birth")
+        NSWorkspace.shared.notificationCenter.addObserver(
+            self, selector: #selector(workspaceEvent(_:)),
+            name: NSWorkspace.didTerminateApplicationNotification, object: nil)
+        NSWorkspace.shared.notificationCenter.addObserver(
+            self, selector: #selector(workspaceEvent(_:)),
+            name: NSWorkspace.didLaunchApplicationNotification, object: nil)
+        poll = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+            guard let self else { return }
+            let now = Self.settingsRunning
+            if now != self.pollSaw
+            {
+                self.pollSaw = now
+                self.note("poll: settings running \(now), born with settings \(self.bornWithSettings), \(self.place)")
+            }
+            self.orphanIfSettingsGone("poll saw settings gone")
+        }
+        RunLoop.main.add(poll!, forMode: .common)
+    }
+
+    @objc private func workspaceEvent(_ n: Notification)
+    {
+        let app = n.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+        guard app?.bundleIdentifier == Self.settingsID else { return }
+        let what = n.name == NSWorkspace.didTerminateApplicationNotification ? "terminated" : "launched"
+        note("workspace: settings \(what), born with settings \(bornWithSettings), \(place)")
+        if what == "terminated" { orphanIfSettingsGone("settings terminated") }
     }
 
     @objc private func willStop()
     {
+        note("willstop, exiting in 2 s, \(place)")
         stopAnimation()
         DispatchQueue.main.asyncAfter(deadline: .now() + 2) { exit(0) }
     }
@@ -69,16 +152,31 @@ final class MazieSaver2View: ScreenSaverView
     {
         super.startAnimation()
         lastFrame = CACurrentMediaTime()
+        if orphaned { orphaned = false; note("resumed after being orphaned") }
+        // Started while Settings is not running: no longer one of its previews.
+        if !Self.settingsRunning { bornWithSettings = false }
+        note("startAnimation, \(place)")
     }
 
     override func stopAnimation()
     {
+        note("stopAnimation, \(place)")
         super.stopAnimation()
         release()
     }
 
     override func animateOneFrame()
     {
+        if orphaned { return }
+        // An instance whose window has gone has nowhere to draw: free the engine, and
+        // draw again if a window comes back.
+        if window != nil { hadWindow = true }
+        else if hadWindow
+        {
+            if engine != nil { note("window gone, freeing engine, \(place)") }
+            release()
+            return
+        }
         let size = pixelSize()
         if size != metalLayer.drawableSize { release() }    // first frame, or resized
         if engine == nil && !failed { create(size) }
@@ -89,15 +187,15 @@ final class MazieSaver2View: ScreenSaverView
         while let line = mazie_report(engine)
         {
             let text = String(cString: line)
-            log.notice("\(text, privacy: .public)")
+            log.notice("#\(self.id, privacy: .public) \(text, privacy: .public)")
         }
 
-        // One line in the system log after about 5 seconds, to diagnose a black screen.
+        // One line after about 5 seconds, to diagnose a black screen, then one every
+        // 30 seconds, to show an instance still drawing when nobody can be watching.
         ticks += 1
-        if ticks == 300
+        if ticks == 300 || ticks % 1800 == 0
         {
-            let visible = window?.occlusionState.contains(.visible) ?? false
-            log.notice("drew \(self.framesDrawn, privacy: .public) of \(self.ticks, privacy: .public) frames, preview \(self.isPreview, privacy: .public), window visible \(visible, privacy: .public)")
+            note("drew \(framesDrawn) of \(ticks) frames, \(place)")
         }
     }
 
@@ -121,17 +219,21 @@ final class MazieSaver2View: ScreenSaverView
                            UInt32(size.width), UInt32(size.height), cellScale,
                            UInt64.random(in: .min ... .max))
         failed = engine == nil
-        log.notice("start \(Int(size.width), privacy: .public)x\(Int(size.height), privacy: .public), failed \(self.failed, privacy: .public)")
+        log.notice("#\(self.id, privacy: .public) start \(Int(size.width), privacy: .public)x\(Int(size.height), privacy: .public), failed \(self.failed, privacy: .public)")
     }
 
     private func release()
     {
+        if engine != nil { note("release engine") }
         mazie_free(engine)
         engine = nil
     }
 
     deinit
     {
+        note("deinit")
+        poll?.invalidate()
+        NSWorkspace.shared.notificationCenter.removeObserver(self)
         DistributedNotificationCenter.default().removeObserver(self)
         mazie_free(engine)
     }
