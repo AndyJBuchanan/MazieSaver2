@@ -2,10 +2,7 @@
 
 #![cfg(target_os = "macos")]
 
-mod report;
-
-use mazie_render::{Choices, Screen, Show, Solve, Style, View, request_device, surface_config, wgpu};
-use report::{At, Report};
+use mazie_render::{At, Choices, Report, Screen, Show, Solve, Style, View, request_device, surface_config, wgpu};
 use std::ffi::{CString, c_char, c_void};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 

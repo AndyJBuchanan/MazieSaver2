@@ -9,4 +9,4 @@ pollster = "1.0.3"
 wgpu = "30.0.2"
 
 [dev-dependencies]
-naga = { version = "30.0.2", features = ["wgsl-in"] }
+naga = { version = "30.0.2", features = ["wgsl-in", "hlsl-out"] }

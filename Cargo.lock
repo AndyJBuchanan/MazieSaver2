@@ -799,6 +799,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "mazie-scr"
+version = "0.1.0"
+dependencies = [
+ "mazie-render",
+ "windows-sys 0.61.2",
+ "winit",
+]
+
+[[package]]
 name = "memchr"
 version = "2.8.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"

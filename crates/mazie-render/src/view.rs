@@ -693,6 +693,31 @@ mod tests {
         }
     }
 
+    /// Windows may draw through Direct3D 12, which compiles the shaders as HLSL
+    /// (made by naga). Names can be fine in WGSL and still fail there.
+    #[test]
+    fn shaders_convert_to_hlsl() {
+        let module = naga::front::wgsl::parse_str(SHADER)
+            .unwrap_or_else(|e| panic!("{}", e.emit_to_string(SHADER)));
+        let info = Validator::new(ValidationFlags::all(), Capabilities::empty())
+            .validate(&module)
+            .unwrap_or_else(|e| panic!("{}", e.emit_to_string(SHADER)));
+        // The STYLE override is filled in when a pipeline is made, once for each style.
+        for style in Style::ALL {
+            let mut constants = Default::default();
+            naga::back::PipelineConstants::insert(&mut constants, "STYLE".to_string(), style as u32 as f64);
+            let (module, info) = naga::back::pipeline_constants::process_overrides(&module, &info, None, &constants)
+                .unwrap_or_else(|e| panic!("overrides, {}: {e}", style.name()));
+            let mut hlsl = String::new();
+            let options = naga::back::hlsl::Options::default();
+            let pipeline = naga::back::hlsl::PipelineOptions::default();
+            naga::back::hlsl::Writer::new(&mut hlsl, &options, &pipeline)
+                .write(&module, &info, None)
+                .unwrap_or_else(|e| panic!("HLSL, {}: {e}", style.name()));
+            assert!(hlsl.contains("fs_edges"), "no fs_edges in the HLSL");
+        }
+    }
+
     /// The shaders are otherwise only compiled on drawing.
     #[test]
     fn shaders_are_valid() {

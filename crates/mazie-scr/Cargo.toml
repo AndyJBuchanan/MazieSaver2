@@ -1,0 +1,10 @@
+[package]
+name = "mazie-scr"
+version = "0.1.0"
+edition = "2024"
+
+# Everything is Windows-only, so that the workspace still builds on a Mac.
+[target.'cfg(windows)'.dependencies]
+mazie-render = { version = "0.1.0", path = "../mazie-render" }
+winit = "0.30.13"
+windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging"] }
