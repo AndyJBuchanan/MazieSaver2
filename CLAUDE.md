@@ -1,6 +1,7 @@
 # Working on MazieSaver2
 
-Read `README.md` (status, commands, screensaver notes), then `docs/backlog.md`.
+Read `docs/development.md` (status, layout, commands) and `docs/macos-packaging.md`
+(screensaver notes), then `docs/backlog.md`. `README.md` is for users.
 `docs/plan.md` has the order of work and the rules for renderers;
 `docs/new-version-options.md` the design shape.
 

@@ -29,7 +29,7 @@ Wishes from Andy, not yet built. [The plan](plan.md) gives their order.
 
 ## Platforms
 
-- [ ] Windows screensaver (`.scr`). Second priority.
+- [x] Windows screensaver (`.scr`) and installer. Second priority.
 - [ ] Raspberry Pi 4 and 5. Distant third; ask before spending time on it.
 
 ## Release (macOS)
@@ -38,10 +38,9 @@ Wishes from Andy, not yet built. [The plan](plan.md) gives their order.
       (`hosts/macos/package.sh`). Built and accepted by Apple.
 - [ ] The `.pkg` has been installed on four Apple silicon Macs and works, but the
       saver was slow to become available in System Settings (not yet understood).
-      Not tried on an Intel Mac: the only one is out of action.
+      Also tested on an Intel Mac.
 - [ ] First release: where to publish it (the repository is private).
-- [x] Universal binary (Apple silicon and Intel). The Intel half is only
-      load-tested under Rosetta.
+- [x] Universal binary (Apple silicon and Intel).
 
 ## 0.2.0
 
@@ -53,25 +52,18 @@ Wishes from Andy, not yet built. [The plan](plan.md) gives their order.
 
 ## Release readiness (README and docs)
 
-The README is a developer's working notes, so nobody reading it would download a
-release, let alone build from source. Rewrite it for users; it gates going public.
+- [x] README for users, with screenshots in `docs/images/`. No clip for now.
+- [x] Technical material moved to [development](development.md),
+      [macOS packaging](macos-packaging.md) and [performance](perf/README.md).
+- [ ] The README's download links point to this repository's GitHub Releases
+      page. Check them when publishing (change them if releases go elsewhere), and
+      remove the "not yet released" line.
 
-- [ ] README for users, top to bottom:
-  - what Mazie is in two or three sentences, with a link to the original web version;
-  - screenshots showing the variety: styles (walls, lines, caves, pipes, neon), 3D and
-    followed rounds, palettes, portrait and multi-monitor; maybe a short GIF or clip of
-    a build and solve (Andy's call);
-  - download links per platform, and a short install and uninstall for macOS and Windows;
-  - what it does, and that any key or mouse movement ends it;
-  - honest limits (unsigned Windows build and SmartScreen warnings, and so on);
-  - build from source: short, at the bottom, linking to `docs/`.
-- [ ] Move the technical material out of the README into `docs/`: timings and trial
-      results to `docs/perf/`; signing, notarising and "things learnt the hard way" to
-      `docs/macos-packaging.md`; layout and status to `docs/development.md`. "Not yet
-      verified" stays here in the backlog.
-- [ ] Screenshots: capture a varied set of about 8 to 10 with the app's `--shot` mode on
-      the Mac, as small PNGs in `docs/images/`.
-- Order: the README needs real download links, so after the Windows installer and before
-  the first release. The screenshots and the docs split do not depend on the installer
-  and could go first.
+## Not yet verified or handled
+
+- Raspberry Pi: not built or run.
+- Memory and process behaviour over long runs.
+- macOS before 26 loading the saver from `/Library/Screen Savers`, and the
+  installer's notarisation ticket checked offline.
+- Resizing the app window scales the maze rather than making a new one.
 

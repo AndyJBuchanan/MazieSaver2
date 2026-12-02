@@ -1,0 +1,91 @@
+# Development
+
+Developer notes. The [README](../README.md) is for people using the screensaver.
+
+## How it is built
+
+MazieSaver2 is written in Rust and draws with wgpu, so the same code serves each
+platform. Maze generation and solving are in a core crate with no OS or graphics
+code. A renderer crate turns each maze into a picture, and a small host for each
+platform handles the screensaver's start, stop and drawing signals. The renderer
+redraws only what changes, and a slow machine gets a reduced-size view where it
+needs one. The details are in the [plan](plan.md).
+
+It is the successor to
+[MazieSaver](https://github.com/AndyJBuchanan/MazieSaver), which was based on the
+[web version](https://mazie.globbits.co.uk).
+
+Priorities: **macOS first, Windows second**, Raspberry Pi (4 and 5) a distant
+third. Skip Pi work for now, but do not make choices that rule it out; ask if
+unsure.
+
+## Status (2 December 2026)
+
+Version 0.1.0, not yet released. The macOS screensaver and installer package, and
+the Windows screensaver and installer, work. Raspberry Pi has not been built.
+Neither platform has settings yet. Known problems and unverified points are in
+the [backlog](backlog.md), measurements in [perf](perf/README.md).
+
+## Layout
+
+| Path | What it holds |
+|---|---|
+| `crates/mazie-core` | Maze generation and solving. No OS or graphics code. |
+| `crates/mazie-render` | Recipes, palettes, shader renderer (one texel per cell) and playback. |
+| `crates/mazie-app` | Development window, benchmark, picture export. |
+| `crates/mazie-saver` | C interface used by the macOS screensaver. |
+| `hosts/macos` | Swift shell, build script and load test for the `.saver`. |
+| `hosts/windows` | Installer for the `.scr` (built by the "Windows build" workflow). |
+| `crates/mazie-scr` | The Windows screensaver. |
+| `scripts` | Version and build number. |
+| `docs` | These notes, the [backlog](backlog.md), the [plan](plan.md) and [releasing](releasing.md). |
+
+## Build and run
+
+Needs stable Rust (installed with rustup; 1.100.1 used) and, for the
+screensaver, the Xcode Command Line Tools. Full Xcode is not needed.
+
+    cargo test --release
+    cargo run --release -p mazie-app                          # window, Esc quits
+    cargo run --release -p mazie-app -- --fullscreen --style pipes
+    cargo run --release -p mazie-app -- --bench
+    cargo run --release -p mazie-app -- --shot build/shot.png
+
+Anything not chosen is random:
+
+| Option | Values |
+|---|---|
+| `--style` | `walls`, `lines`, `pipes`, `neon`, `caves` |
+| `--palette` | A name from `palette.rs`, or `generated` |
+| `--cell` | Cell size in screen pixels |
+| `--build` | `animated`, `instant` |
+| `--solve` | `every`, `route`, `shown` |
+| `--view` | `whole`, `follow` (not with `--solve shown`). Whole if only `--cell` is given |
+| `--layout` | `current`, `web` |
+| `--dimension` | `2d`, `3d`. Unless given, `3d` for pipes and `2d` for the rest. Giving `3d` means walls unless `--style` gives another, and followed unless `--view whole` or `--solve shown` |
+| `--seed` | Number of the first maze |
+
+The window prints each maze's recipe; give the same values to see it again.
+Other options: `--novsync`, `--seconds N`, and for `--shot`: `--size WxH`,
+`--scale S` (pixels per point), `--phase NAME` (`start`, `build`, `pause`,
+`clear`, `approach`, `solve`, `return`, `trace` or `hold`; `solve` unless given) and `--at F` (how far
+through that phase, 0 to 1).
+
+If `cargo` is not found, use `~/.cargo/bin/cargo`.
+
+## Windows
+
+The Windows screensaver is `crates/mazie-scr`; its code is `cfg(windows)`. From
+another system, check it with
+
+    cargo check --target x86_64-pc-windows-msvc --workspace --tests
+
+The "Windows build" GitHub workflow builds the `.scr` and the installer:
+
+    gh workflow run "Windows build" --ref <branch>
+
+## More
+
+- [macOS packaging](macos-packaging.md): building, installing, signing and
+  notarising the saver.
+- [Versions and releases](releasing.md).
