@@ -55,8 +55,10 @@ Wishes from Andy, not yet built. [The plan](plan.md) gives their order.
 - [x] README for users, with screenshots in `docs/images/`. No clip for now.
 - [x] Technical material moved to [development](development.md),
       [macOS packaging](macos-packaging.md) and [performance](perf/README.md).
-- [ ] The README's download links work for others only once the repository is
-      public.
+- [x] Repository tidied and made public.
+- [ ] Next release: keep build paths (which hold the builder's account name) out
+      of the macOS saver, for example with `--remap-path-prefix` in
+      `hosts/macos/build.sh`.
 
 ## Not yet verified or handled
 

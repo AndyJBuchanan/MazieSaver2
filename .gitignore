@@ -2,3 +2,5 @@
 /build
 .DS_Store
 signing.local.env
+# Working notes between sessions
+docs/handover.md
