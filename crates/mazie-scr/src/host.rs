@@ -187,10 +187,15 @@ impl Pane {
     }
 }
 
+/// Input in this long after the windows open is ignored, in case the window
+/// system sends something that is not the user's.
+const GRACE_SECONDS: f64 = 0.5;
+
 struct App {
     mode: Mode,
     instance: Option<wgpu::Instance>,
     panes: Vec<Pane>,
+    opened: Option<Instant>,
 }
 
 impl App {
@@ -250,6 +255,7 @@ impl App {
             }
         }
         self.instance = Some(instance);
+        self.opened = Some(Instant::now());
         if self.panes.is_empty() { Err("no window could be started".into()) } else { Ok(()) }
     }
 }
@@ -267,20 +273,30 @@ impl ApplicationHandler for App {
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
         let Some(pane) = self.panes.iter_mut().find(|p| p.window.id() == id) else { return };
+        let since_open = self.opened.map_or(0.0, |t| t.elapsed().as_secs_f64());
         let ends_on_input = self.mode == Mode::Screen;
+        let live = ends_on_input && since_open >= GRACE_SECONDS;
         match event {
             WindowEvent::CloseRequested => event_loop.exit(),
-            WindowEvent::KeyboardInput { event, .. } if ends_on_input && event.state == ElementState::Pressed => {
-                log("ending: key");
+            WindowEvent::KeyboardInput { event, is_synthetic, .. } if ends_on_input && event.state == ElementState::Pressed => {
+                let what = format!(
+                    "key {:?} (physical {:?}), synthetic {is_synthetic}, repeat {}, {since_open:.3} s after opening",
+                    event.logical_key, event.physical_key, event.repeat
+                );
+                if live && !is_synthetic && !event.repeat {
+                    log(&format!("ending: {what}"));
+                    event_loop.exit()
+                } else {
+                    log(&format!("ignored: {what}"));
+                }
+            }
+            WindowEvent::MouseInput { state: ElementState::Pressed, .. } if live => {
+                log(&format!("ending: mouse button, {since_open:.3} s after opening"));
                 event_loop.exit()
             }
-            WindowEvent::MouseInput { state: ElementState::Pressed, .. } if ends_on_input => {
-                log("ending: mouse button");
-                event_loop.exit()
-            }
-            WindowEvent::CursorMoved { position, .. } if ends_on_input => {
+            WindowEvent::CursorMoved { position, .. } if live => {
                 if pane.dismiss.moved(position.x, position.y) {
-                    log("ending: mouse moved");
+                    log(&format!("ending: mouse moved, {since_open:.3} s after opening"));
                     event_loop.exit()
                 }
             }
@@ -320,7 +336,7 @@ pub fn main() {
     }
     let result = EventLoop::new().map_err(|e| e.to_string()).and_then(|event_loop| {
         event_loop.set_control_flow(ControlFlow::Poll);
-        let mut app = App { mode, instance: None, panes: Vec::new() };
+        let mut app = App { mode, instance: None, panes: Vec::new(), opened: None };
         event_loop.run_app(&mut app).map_err(|e| e.to_string())
     });
     match result {
