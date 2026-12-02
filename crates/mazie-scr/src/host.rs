@@ -105,6 +105,10 @@ struct Pane {
     last: Instant,
     /// For the log: which monitor.
     label: String,
+    /// What the surface last said when asked for a texture, and how many frames
+    /// have been asked for, so the log says what each window is doing.
+    status: &'static str,
+    frames: u64,
 }
 
 impl Pane {
@@ -138,6 +142,8 @@ impl Pane {
             dismiss: Dismiss::default(),
             last: now,
             label,
+            status: "none yet",
+            frames: 0,
         })
     }
 
@@ -151,6 +157,10 @@ impl Pane {
     }
 
     fn frame(&mut self) {
+        self.frames += 1;
+        if self.frames == 1 {
+            log(&format!("{}: first frame asked for", self.label));
+        }
         let now = Instant::now();
         let seconds = (now - self.last).as_secs_f64();
         self.last = now;
@@ -169,10 +179,21 @@ impl Pane {
     fn draw(&mut self, seconds: f64) -> bool {
         self.show.advance(&self.device, seconds.clamp(0.0, 0.1));
         use wgpu::CurrentSurfaceTexture as Next;
-        let texture = match self.surface.get_current_texture() {
+        let acquired = self.surface.get_current_texture();
+        let status = match &acquired {
+            Next::Success(_) => "success",
+            Next::Suboptimal(_) => "suboptimal",
+            Next::Outdated => "outdated",
+            Next::Lost => "lost",
+            _ => "other (not drawn)",
+        };
+        if status != self.status {
+            log(&format!("{}: surface says {status} (frame {})", self.label, self.frames));
+            self.status = status;
+        }
+        let texture = match acquired {
             Next::Success(t) | Next::Suboptimal(t) => t,
             Next::Outdated | Next::Lost => {
-                log(&format!("{}: surface outdated or lost, set up again", self.label));
                 self.surface.configure(&self.device, &self.config);
                 return false;
             }
@@ -300,8 +321,18 @@ impl ApplicationHandler for App {
                     event_loop.exit()
                 }
             }
-            WindowEvent::Resized(size) => pane.resize(size.width, size.height),
-            WindowEvent::RedrawRequested => pane.frame(),
+            WindowEvent::Resized(size) => {
+                log(&format!("{}: resized to {}x{}", pane.label, size.width, size.height));
+                pane.resize(size.width, size.height)
+            }
+            WindowEvent::Occluded(hidden) => log(&format!("{}: occluded {hidden}", pane.label)),
+            WindowEvent::Focused(focused) => log(&format!("{}: focused {focused}", pane.label)),
+            WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
+                log(&format!("{}: scale factor {scale_factor}", pane.label))
+            }
+            // Windows does not reliably send this to every window that asks
+            // (winit issue 3648), so every window is drawn from `about_to_wait`.
+            WindowEvent::RedrawRequested => {}
             _ => {}
         }
     }
@@ -314,8 +345,8 @@ impl ApplicationHandler for App {
                 return;
             }
         }
-        for pane in &self.panes {
-            pane.window.request_redraw();
+        for pane in &mut self.panes {
+            pane.frame();
         }
     }
 }
