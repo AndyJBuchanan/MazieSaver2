@@ -2,7 +2,7 @@
 
 A screensaver for macOS and Windows that draws a maze, solves it in front of
 you, and then starts on another. It grew from the original
-[web version of Mazie](https://mazie.globbits.co.uk), which you can try in your
+[web version of Mazie](http://mazie.globbits.co.uk), which you can try in your
 browser.
 
 ![Three-dimensional pipes, followed close up as the solver runs through them](docs/images/pipes-followed.png)

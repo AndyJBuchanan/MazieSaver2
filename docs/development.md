@@ -13,7 +13,7 @@ needs one. The details are in the [plan](plan.md).
 
 It is the successor to
 [MazieSaver](https://github.com/AndyJBuchanan/MazieSaver), which was based on the
-[web version](https://mazie.globbits.co.uk).
+[web version](http://mazie.globbits.co.uk).
 
 Priorities: **macOS first, Windows second**, Raspberry Pi (4 and 5) a distant
 third. Skip Pi work for now, but do not make choices that rule it out; ask if
