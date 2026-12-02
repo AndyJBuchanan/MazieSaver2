@@ -62,7 +62,7 @@ It reads three settings from the environment or `hosts/macos/signing.local.env`
 |---|---|
 | `CODESIGN_IDENTITY` | Developer ID Application certificate, from `security find-identity -v -p codesigning` |
 | `INSTALLER_IDENTITY` | Developer ID Installer certificate, from `security find-identity -v \| grep Installer` |
-| `NOTARY_KEYCHAIN_PROFILE` | A `notarytool` profile, made once with `xcrun notarytool store-credentials` (it holds the Apple ID and app-specific password in the keychain). The one from MID-Xfr-App is reused |
+| `NOTARY_KEYCHAIN_PROFILE` | A `notarytool` profile, made once with `xcrun notarytool store-credentials` (it holds the Apple ID and app-specific password in the keychain). |
 
 To remove the saver: `hosts/macos/uninstall.sh`, or delete
 `/Library/Screen Savers/MazieSaver2.saver`.
