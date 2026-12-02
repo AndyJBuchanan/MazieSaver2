@@ -92,6 +92,27 @@ fn seed(extra: u64) -> u64 {
     nanos ^ extra.wrapping_mul(0x9E37_79B9_7F4A_7C15)
 }
 
+/// Solid black on the screen at once, so the window never shows what Windows
+/// puts in an unpainted one.
+fn blank(surface: &wgpu::Surface, device: &wgpu::Device, queue: &wgpu::Queue) {
+    use wgpu::CurrentSurfaceTexture as Next;
+    let (Next::Success(texture) | Next::Suboptimal(texture)) = surface.get_current_texture() else { return };
+    let target = texture.texture.create_view(&Default::default());
+    let mut encoder = device.create_command_encoder(&Default::default());
+    encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+        label: Some("blank"),
+        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+            view: &target,
+            depth_slice: None,
+            resolve_target: None,
+            ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store },
+        })],
+        ..Default::default()
+    });
+    queue.submit([encoder.finish()]);
+    queue.present(texture);
+}
+
 /// One window with its own maze.
 struct Pane {
     window: Arc<Window>,
@@ -123,6 +144,12 @@ impl Pane {
         let size = window.inner_size();
         let config = surface_config(&surface, &adapter, size.width, size.height, true)?;
         surface.configure(&device, &config);
+        // The window was made hidden: show it black, and only then do the rest.
+        blank(&surface, &device, &queue);
+        window.set_visible(true);
+        if window.fullscreen().is_some() {
+            window.focus_window();
+        }
         let screen = Screen { width: config.width, height: config.height, scale: window.scale_factor() as f32 };
         let show = Show::new(&device, config.format, screen, Choices::default(), seed);
         let info = adapter.get_info();
@@ -231,6 +258,7 @@ impl App {
                 let parent = NonZeroIsize::new(hwnd).ok_or("the preview handle is zero")?;
                 let attributes = Window::default_attributes()
                     .with_title("Mazie preview")
+                    .with_visible(false)
                     .with_decorations(false)
                     .with_inner_size(PhysicalSize::new(width, height));
                 // SAFETY: Windows gave us the parent, and the preview ends when it goes.
@@ -245,6 +273,7 @@ impl App {
                 let base = || {
                     Window::default_attributes()
                         .with_title("Mazie")
+                        .with_visible(false)
                         .with_decorations(false)
                         .with_window_level(WindowLevel::AlwaysOnTop)
                 };
