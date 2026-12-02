@@ -1,0 +1,79 @@
+# macOS packaging
+
+Building, installing, signing and notarising the macOS screensaver.
+
+## Build and test
+
+    hosts/macos/build.sh                      # makes build/MazieSaver2.saver
+    swiftc -O hosts/macos/loadtest.swift -o build/loadtest
+    build/loadtest build/MazieSaver2.saver            # visible window
+    build/loadtest build/MazieSaver2.saver --hidden   # window never shown
+
+It holds Apple silicon and Intel code (macOS 13 or later), the latter needing
+`rustup target add x86_64-apple-darwin`.
+
+How well it keeps up goes to the system log (see below), a line for each maze and
+phase. `MAZIE_FEATURES=tour hosts/macos/build.sh` makes a test build whose first
+rounds on a full screen are pipes: whole, followed, then whole again.
+
+A copy of the `.saver` copied to another Mac, not installed from the package, is
+checked by Gatekeeper at first: remove the download mark with
+`xattr -dr com.apple.quarantine MazieSaver2.saver`.
+
+Install or update for the current user:
+
+    rm -rf ~/Library/"Screen Savers"/MazieSaver2.saver
+    ditto build/MazieSaver2.saver ~/Library/"Screen Savers"/MazieSaver2.saver
+    pkill -x legacyScreenSaver     # otherwise the old build stays loaded
+
+Then reopen System Settings, Wallpaper, Screen Saver. The little preview uses
+cells two thirds the size.
+
+Messages from the saver:
+
+    /usr/bin/log show --last 5m --predicate 'subsystem == "uk.co.globbits.MazieSaver2"'
+
+## Signing and notarising
+
+`build.sh` signs with a Developer ID (hardened runtime, timestamp) if
+`CODESIGN_IDENTITY` is set, or is given in `hosts/macos/signing.local.env`
+(ignored by Git). Otherwise it signs ad hoc.
+
+Anything others download is a notarised installer package:
+
+    hosts/macos/build.sh                      # signed .saver (needs a Developer ID Application identity)
+    hosts/macos/package.sh                    # makes build/MazieSaver2-<version>-macOS.pkg
+
+`package.sh` wraps the saver in a package that installs it to `/Library/Screen
+Savers`, signs it, submits it to Apple with `notarytool`, waits, staples the
+ticket, and checks it with `pkgutil`, `stapler validate` and `spctl`. It also
+removes an older copy that the logged-in user installed by hand, and stops
+Apple's screensaver host so an upgrade is not left running the old build. System
+Settings only looks for savers when it starts, so a saver installed while it is
+open does not appear until it is quit and reopened; the installer's first screen
+asks people to quit it, and its last says what to do if they did not. The
+version comes from `Cargo.toml` ([versions and releases](releasing.md)). `SKIP_NOTARIZE=1` signs without
+submitting. The installer needs macOS 13 or later.
+
+It reads three settings from the environment or `hosts/macos/signing.local.env`
+(ignored by Git; nothing secret is in the repository):
+
+| Setting | What it is |
+|---|---|
+| `CODESIGN_IDENTITY` | Developer ID Application certificate, from `security find-identity -v -p codesigning` |
+| `INSTALLER_IDENTITY` | Developer ID Installer certificate, from `security find-identity -v \| grep Installer` |
+| `NOTARY_KEYCHAIN_PROFILE` | A `notarytool` profile, made once with `xcrun notarytool store-credentials` (it holds the Apple ID and app-specific password in the keychain). The one from MID-Xfr-App is reused |
+
+To remove the saver: `hosts/macos/uninstall.sh`, or delete
+`/Library/Screen Savers/MazieSaver2.saver`.
+
+## Things learnt the hard way
+
+- Apple's host appears to report the saver's window as hidden, and wgpu then
+  skips every frame (black screen). The Metal layer's delegate in
+  `MazieSaver2View.swift` reports no window, which avoids the check. The cost:
+  wgpu no longer protects against stalls when the window really is hidden.
+- `NSLog` text is hidden as `<private>` in that host; use `Logger` with public
+  values.
+- The saver exits the host process after `com.apple.screensaver.willstop`, a
+  workaround for hosts left running on recent macOS. Its effect is unverified.

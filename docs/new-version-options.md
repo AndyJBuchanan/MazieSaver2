@@ -1,8 +1,8 @@
 # MazieSaver2: design options and order of work
 
 Written 30 November 2026, before the project existed. The stack is chosen and the
-Mac part of the first step is done; the [README](../README.md) has current status
-and the [backlog](backlog.md) the wish list.
+Mac part of the first step is done; [development](development.md) has current
+status and the [backlog](backlog.md) the wish list.
 
 ## Goals
 

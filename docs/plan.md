@@ -678,7 +678,7 @@ maze, then only whole-maze pipes with 24 pixel cells.
 ### Timings from other Macs (agreed 1 December 2026)
 
 Every figure so far is from one M5, and pipes are now 3D everywhere. A packaged
-timing mode (see the README) is to be run on Andy's other machines: M2 Mac
+timing mode (see [performance](perf/README.md)) is to be run on Andy's other machines: M2 Mac
 Studio, M1 Max MacBook Pro, M2 MacBook Air and a 2019 or 2020 Intel iMac. A Dell
 XPS (Windows, never yet built) may follow. It times a window, not the
 screensaver, which has run slower than the window here.
