@@ -11,11 +11,11 @@ use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use winit::application::ApplicationHandler;
-use winit::dpi::PhysicalSize;
+use winit::dpi::{PhysicalPosition, PhysicalSize};
 use winit::event::{ElementState, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
-use winit::raw_window_handle::{RawWindowHandle, Win32WindowHandle};
-use winit::window::{Fullscreen, Window, WindowAttributes, WindowId, WindowLevel};
+use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle, Win32WindowHandle};
+use winit::window::{Window, WindowAttributes, WindowId, WindowLevel};
 
 // ---- the log: %LOCALAPPDATA%\MazieSaver2\saver.log ----
 
@@ -92,25 +92,18 @@ fn seed(extra: u64) -> u64 {
     nanos ^ extra.wrapping_mul(0x9E37_79B9_7F4A_7C15)
 }
 
-/// Solid black on the screen at once, so the window never shows what Windows
-/// puts in an unpainted one.
-fn blank(surface: &wgpu::Surface, device: &wgpu::Device, queue: &wgpu::Queue) {
-    use wgpu::CurrentSurfaceTexture as Next;
-    let (Next::Success(texture) | Next::Suboptimal(texture)) = surface.get_current_texture() else { return };
-    let target = texture.texture.create_view(&Default::default());
-    let mut encoder = device.create_command_encoder(&Default::default());
-    encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-        label: Some("blank"),
-        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-            view: &target,
-            depth_slice: None,
-            resolve_target: None,
-            ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store },
-        })],
-        ..Default::default()
-    });
-    queue.submit([encoder.finish()]);
-    queue.present(texture);
+/// Makes what Windows paints in this window before we have drawn black, not
+/// white, at whatever size the window passes through.
+fn black_background(window: &Window) {
+    use windows_sys::Win32::Graphics::Gdi::{BLACK_BRUSH, GetStockObject};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{GCLP_HBRBACKGROUND, SetClassLongPtrW};
+    let Ok(handle) = window.window_handle() else { return };
+    let RawWindowHandle::Win32(handle) = handle.as_raw() else { return };
+    // SAFETY: the handle is our own live window; the stock brush is never freed.
+    unsafe {
+        let brush = GetStockObject(BLACK_BRUSH);
+        SetClassLongPtrW(handle.hwnd.get() as _, GCLP_HBRBACKGROUND, brush as isize);
+    }
 }
 
 /// One window with its own maze.
@@ -130,6 +123,8 @@ struct Pane {
     /// have been asked for, so the log says what each window is doing.
     status: &'static str,
     frames: u64,
+    /// A saver window, not the preview: it takes the focus.
+    fullscreen: bool,
 }
 
 impl Pane {
@@ -138,18 +133,13 @@ impl Pane {
         window: Arc<Window>,
         label: String,
         seed: u64,
+        fullscreen: bool,
     ) -> Result<Pane, String> {
         let surface = instance.create_surface(window.clone()).map_err(|e| e.to_string())?;
         let (adapter, device, queue) = request_device(instance, Some(&surface))?;
         let size = window.inner_size();
         let config = surface_config(&surface, &adapter, size.width, size.height, true)?;
         surface.configure(&device, &config);
-        // The window was made hidden: show it black, and only then do the rest.
-        blank(&surface, &device, &queue);
-        window.set_visible(true);
-        if window.fullscreen().is_some() {
-            window.focus_window();
-        }
         let screen = Screen { width: config.width, height: config.height, scale: window.scale_factor() as f32 };
         let show = Show::new(&device, config.format, screen, Choices::default(), seed);
         let info = adapter.get_info();
@@ -158,7 +148,7 @@ impl Pane {
             info.name, info.backend, config.width, config.height, screen.scale
         ));
         let now = Instant::now();
-        Ok(Pane {
+        let mut pane = Pane {
             window,
             surface,
             config,
@@ -171,7 +161,18 @@ impl Pane {
             label,
             status: "none yet",
             frames: 0,
-        })
+            fullscreen,
+        };
+        // The window was made hidden: draw one real frame, and only then show it.
+        pane.draw(0.0);
+        log(&format!("{}: first frame presented, showing window", pane.label));
+        pane.window.set_visible(true);
+        if pane.fullscreen {
+            pane.window.focus_window();
+        }
+        let size = pane.window.inner_size();
+        log(&format!("{}: shown, window {}x{}", pane.label, size.width, size.height));
+        Ok(pane)
     }
 
     fn resize(&mut self, width: u32, height: u32) {
@@ -278,12 +279,17 @@ impl App {
                         .with_window_level(WindowLevel::AlwaysOnTop)
                 };
                 if monitors.is_empty() {
-                    windows.push((base().with_fullscreen(Some(Fullscreen::Borderless(None))), "screen".into()));
+                    windows.push((base().with_inner_size(PhysicalSize::new(1920, 1080)), "screen".into()));
                 }
                 for (i, monitor) in monitors.into_iter().enumerate() {
                     let name = monitor.name().unwrap_or_default();
+                    // Made at the monitor's own position and size, not asked to go
+                    // fullscreen, so it never passes through a smaller window.
+                    let (at, size) = (monitor.position(), monitor.size());
                     windows.push((
-                        base().with_fullscreen(Some(Fullscreen::Borderless(Some(monitor)))),
+                        base()
+                            .with_position(PhysicalPosition::new(at.x, at.y))
+                            .with_inner_size(PhysicalSize::new(size.width, size.height)),
                         format!("monitor {i} {name}"),
                     ));
                 }
@@ -294,10 +300,11 @@ impl App {
                 .create_window(attributes)
                 .map_err(|e| e.to_string())
                 .and_then(|window| {
+                    black_background(&window);
                     if self.mode == Mode::Screen {
                         window.set_cursor_visible(false);
                     }
-                    Pane::new(&instance, Arc::new(window), label.clone(), seed(i as u64))
+                    Pane::new(&instance, Arc::new(window), label.clone(), seed(i as u64), self.mode == Mode::Screen)
                 });
             match result {
                 Ok(pane) => self.panes.push(pane),
