@@ -1,10 +1,10 @@
 [package]
 name = "mazie-render"
-version = "0.1.0"
+version.workspace = true
 edition = "2024"
 
 [dependencies]
-mazie-core = { version = "0.1.0", path = "../mazie-core" }
+mazie-core = { path = "../mazie-core" }
 pollster = "1.0.3"
 wgpu = "30.0.2"
 

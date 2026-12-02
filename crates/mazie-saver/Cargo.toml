@@ -1,10 +1,10 @@
 [package]
 name = "mazie-saver"
-version = "0.1.0"
+version.workspace = true
 edition = "2024"
 
 [dependencies]
-mazie-render = { version = "0.1.0", path = "../mazie-render" }
+mazie-render = { path = "../mazie-render" }
 
 [lib]
 crate-type = ["staticlib"]

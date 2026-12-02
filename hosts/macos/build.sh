@@ -10,11 +10,16 @@
 set -eu
 cd "$(dirname "$0")/../.."
 PATH="$HOME/.cargo/bin:$PATH"
+VERSION=$(scripts/version.sh)
+MAZIE_BUILD=$(scripts/version.sh build)
+export MAZIE_BUILD
 
 OUT=build/MazieSaver2.saver
 rm -rf "$OUT"
 mkdir -p "$OUT/Contents/MacOS" build/slices
 cp hosts/macos/Info.plist "$OUT/Contents/"
+/usr/libexec/PlistBuddy -c "Set CFBundleShortVersionString $VERSION" \
+    -c "Set CFBundleVersion $MAZIE_BUILD" "$OUT/Contents/Info.plist"
 
 slices=
 for arch in arm64:aarch64 x86_64:x86_64; do
@@ -44,4 +49,4 @@ else
     codesign --force --sign - "$OUT"
 fi
 codesign --verify --strict "$OUT"
-echo "built $OUT for: $(lipo -archs "$OUT/Contents/MacOS/MazieSaver2")"
+echo "built $OUT $VERSION (build $MAZIE_BUILD) for: $(lipo -archs "$OUT/Contents/MacOS/MazieSaver2")"

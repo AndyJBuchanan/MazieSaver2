@@ -19,6 +19,11 @@ use winit::window::{Window, WindowAttributes, WindowId, WindowLevel};
 
 // ---- the log: %LOCALAPPDATA%\MazieSaver2\saver.log ----
 
+/// "0.1.0 (build 42)"; the build number is given by whatever builds a release.
+fn version() -> String {
+    format!("{} (build {})", env!("CARGO_PKG_VERSION"), option_env!("MAZIE_BUILD").unwrap_or("unnumbered"))
+}
+
 /// The log is started afresh when it passes this size.
 const LOG_LIMIT: u64 = 1_000_000;
 
@@ -49,7 +54,7 @@ fn start_log() {
     let unix = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
     log(&format!(
         "---- mazie-scr {} started, unix time {unix}, arguments {:?}",
-        env!("CARGO_PKG_VERSION"),
+        version(),
         std::env::args().skip(1).collect::<Vec<_>>()
     ));
     std::panic::set_hook(Box::new(|info| log(&format!("panic: {info}"))));
@@ -63,7 +68,7 @@ fn wide(text: &str) -> Vec<u16> {
 
 fn settings() {
     use windows_sys::Win32::UI::WindowsAndMessaging::{MB_ICONINFORMATION, MB_OK, MessageBoxW};
-    let text = wide("Mazie has no settings yet.");
+    let text = wide(&format!("MazieSaver2 {}\n\nThere are no settings yet.", version()));
     let title = wide("Mazie");
     // SAFETY: both strings end in a zero and outlive the call.
     unsafe { MessageBoxW(std::ptr::null_mut(), text.as_ptr(), title.as_ptr(), MB_OK | MB_ICONINFORMATION) };

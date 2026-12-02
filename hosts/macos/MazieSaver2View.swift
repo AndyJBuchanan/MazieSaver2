@@ -61,7 +61,10 @@ final class MazieSaver2View: ScreenSaverView
 
     private func setUp()
     {
-        note("init, \(place)")
+        let info = Bundle(for: Self.self).infoDictionary
+        let version = info?["CFBundleShortVersionString"] as? String ?? "unknown"
+        let build = info?["CFBundleVersion"] as? String ?? "unknown"
+        note("init, version \(version) (build \(build)), \(place)")
         animationTimeInterval = 1.0 / 60.0
         // The Metal layer is a child of the view's own layer, not the view's layer.
         layer = CALayer()

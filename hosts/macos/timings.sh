@@ -6,6 +6,9 @@
 set -eu
 cd "$(dirname "$0")/../.."
 PATH="$HOME/.cargo/bin:$PATH"
+VERSION=$(scripts/version.sh)
+MAZIE_BUILD=$(scripts/version.sh build)
+export MAZIE_BUILD
 
 APP=build/MazieTimings.app
 rm -rf "$APP" build/MazieTimings.zip
@@ -37,7 +40,7 @@ cat > "$APP/Contents/Info.plist" <<'EOF'
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>0.1</string>
+	<string>0.0.0</string>
 	<key>CFBundleVersion</key>
 	<string>1</string>
 	<key>NSHighResolutionCapable</key>
@@ -45,6 +48,9 @@ cat > "$APP/Contents/Info.plist" <<'EOF'
 </dict>
 </plist>
 EOF
+
+/usr/libexec/PlistBuddy -c "Set CFBundleShortVersionString $VERSION" \
+    -c "Set CFBundleVersion $MAZIE_BUILD" "$APP/Contents/Info.plist"
 
 if [ -f hosts/macos/signing.local.env ]; then
     . hosts/macos/signing.local.env

@@ -10,4 +10,5 @@ Read `README.md` (status, commands, screensaver notes), then `docs/backlog.md`.
 - Keep wgpu limits modest (`request_device` in `mazie-render`) for the Pi's sake.
 - The old Swift version is in `../MazieSaver`; its `Ref/` folder holds a Unity 3D
   experiment. The original web version is at mazie.globbits.co.uk.
+- Versions, branches and releases: `docs/releasing.md`.
 - Commit or push only when asked.

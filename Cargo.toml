@@ -2,6 +2,10 @@
 resolver = "3"
 members = ["crates/*"]
 
+# The one version for every platform: see docs/releasing.md.
+[workspace.package]
+version = "0.1.0"
+
 [profile.release]
 lto = true
 codegen-units = 1

@@ -51,6 +51,8 @@ Timings from several Macs are in `docs/perf`. See [the plan](docs/plan.md) and
 | `crates/mazie-app` | Development window, benchmark, picture export. |
 | `crates/mazie-saver` | C interface used by the macOS screensaver. |
 | `hosts/macos` | Swift shell, build script and load test for the `.saver`. |
+| `hosts/windows` | Installer for the `.scr` (built by the "Windows build" workflow). |
+| `crates/mazie-scr` | The Windows screensaver. |
 | `docs` | Backlog, and the design options with the order of work. |
 
 ## Build and run
@@ -142,7 +144,7 @@ Messages from the saver:
 Anything others download is a notarised installer package:
 
     hosts/macos/build.sh                      # signed .saver (needs a Developer ID Application identity)
-    hosts/macos/package.sh                    # makes build/MazieSaver2-<version>.pkg
+    hosts/macos/package.sh                    # makes build/MazieSaver2-<version>-macOS.pkg
 
 `package.sh` wraps the saver in a package that installs it to `/Library/Screen
 Savers`, signs it, submits it to Apple with `notarytool`, waits, staples the
@@ -152,7 +154,7 @@ Apple's screensaver host so an upgrade is not left running the old build. System
 Settings only looks for savers when it starts, so a saver installed while it is
 open does not appear until it is quit and reopened; the installer's first screen
 asks people to quit it, and its last says what to do if they did not. The
-version comes from `hosts/macos/Info.plist`. `SKIP_NOTARIZE=1` signs without
+version comes from `Cargo.toml` ([versions and releases](docs/releasing.md)). `SKIP_NOTARIZE=1` signs without
 submitting. The installer needs macOS 13 or later.
 
 It reads three settings from the environment or `hosts/macos/signing.local.env`

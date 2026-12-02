@@ -1,5 +1,5 @@
 #!/bin/sh
-# Wraps build/MazieSaver2.saver in a signed, notarised, stapled build/MazieSaver2-<version>.pkg.
+# Wraps build/MazieSaver2.saver in a signed, notarised, stapled build/MazieSaver2-<version>-macOS.pkg.
 # Run hosts/macos/build.sh first, with a Developer ID Application identity.
 #
 # Needs, from the environment or hosts/macos/signing.local.env (ignored by Git):
@@ -29,7 +29,8 @@ case "$archs" in
 esac
 
 VERSION=$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$SAVER/Contents/Info.plist")
-PKG="build/MazieSaver2-$VERSION.pkg"
+[ "$VERSION" = "$(scripts/version.sh)" ] || { echo "$SAVER is $VERSION, not the current version: run build.sh" >&2; exit 1; }
+PKG="build/MazieSaver2-$VERSION-macOS.pkg"
 STAGE=build/pkg
 rm -rf "$STAGE" "$PKG"
 mkdir -p "$STAGE/root"
@@ -42,7 +43,9 @@ pkgbuild --root "$STAGE/root" \
     --install-location "/Library/Screen Savers" \
     --scripts hosts/macos/pkg/scripts \
     "$STAGE/MazieSaver2-component.pkg"
-productbuild --distribution hosts/macos/pkg/distribution.xml \
+sed "s|<title>MazieSaver2</title>|<title>MazieSaver2 $VERSION</title>|" \
+    hosts/macos/pkg/distribution.xml > "$STAGE/distribution.xml"
+productbuild --distribution "$STAGE/distribution.xml" \
     --resources hosts/macos/pkg/resources --package-path "$STAGE" \
     --version "$VERSION" --sign "$INSTALLER_IDENTITY" --timestamp "$PKG"
 pkgutil --check-signature "$PKG"
