@@ -884,3 +884,24 @@ or for power use over long runs.
 
 - Zoomed view speeds, and whether followed rounds are too long for a
   screensaver. Settle by watching.
+
+### Mix change: any style in 3D, followed 1 in 5 (2 December 2026)
+
+Andy: the build was boring, and the only 3D he had seen was pipes. Cause: the
+random pick made only pipes 3D (the other 3D styles were reachable only with
+`--dimension 3d`), and step 4 of the 3D plan ("decide how often to follow and what
+share are 3D") had been left open. Changed in `recipe.rs`:
+
+- Followed 1 maze in 5 (was 1 in 8): `FOLLOW_EVERY` 5/24, `FOLLOW_ROUTE` 1/2, still
+  half each way, never two in a row, never with the answer only shown. Followed rounds
+  last about four times as long, so they should now fill about half the screen time
+  (was a third). Not measured.
+- Pipes always 3D, as before. Walls, lines, neon and caves are 3D in 60% of their
+  followed rounds (`SOLID_SHARE`, its own random stream, so old seeds keep their
+  other choices); whole-maze rounds in those styles stay flat.
+- The cost was NOT looked at: the half-size fallback was not checked for the other
+  3D styles, and no 3D rounds are in `--timings`. Andy chose a performance pass
+  later. Both numbers are single constants, to adjust by eye.
+- Tests: pipes always solid, others only when followed, about 60% of those, every
+  style solid sometimes, followed share 1 in 5. The playback tests now force flat
+  mazes so they do not depend on the mix.

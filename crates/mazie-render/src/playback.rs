@@ -551,6 +551,8 @@ mod tests {
             solve: Some(solve),
             view: Some(view),
             layout: Some(layout),
+            // Flat, whatever the seed would pick; a test asking for solid says so.
+            dimension: Some(Dimension::Flat),
             ..Default::default()
         };
         let screen = Screen { width: 900, height: 600, scale: 1.0 };

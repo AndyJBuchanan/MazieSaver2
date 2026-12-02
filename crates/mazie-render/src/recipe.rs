@@ -22,13 +22,16 @@ const LONGEST_FOLLOWED: f64 = 120.0;
 const FOLLOWED_ACROSS: f32 = 80.0;
 const SEARCHED_ACROSS: f32 = 40.0;
 
-/// A followed round lasts about four times as long as a whole one, so few mazes
-/// are followed: 1 in 8, half of them searching every step. These are the
-/// chances for each solve after a maze which was not followed, there being none
-/// straight after one which was. They allow for that, and for how often each
-/// solve is picked.
-const FOLLOW_EVERY: f32 = 5.0 / 42.0;
-const FOLLOW_ROUTE: f32 = 2.0 / 7.0;
+/// A followed round lasts about four times as long as a whole one, so followed
+/// mazes would take half the time at 1 in 5: half of them searching every step.
+/// These are the chances for each solve after a maze which was not followed,
+/// there being none straight after one which was. They allow for that, and for
+/// how often each solve is picked.
+const FOLLOW_EVERY: f32 = 5.0 / 24.0;
+const FOLLOW_ROUTE: f32 = 1.0 / 2.0;
+/// The share of followed mazes drawn in 3D, in any style but pipes (which are
+/// always 3D). Whole mazes are flat in those styles.
+const SOLID_SHARE: f32 = 0.6;
 /// On screens shorter than this on the longer side, such as a preview, mazes are
 /// only followed when asked for.
 const FOLLOW_SCREEN: u32 = 1000;
@@ -220,11 +223,6 @@ impl Recipe {
             }
         });
 
-        let dimension = choices.dimension.unwrap_or(match style {
-            Style::Pipes => Dimension::Solid,
-            _ => Dimension::Flat,
-        });
-
         // One time in five, a generated set.
         let mut rng = stream(2);
         let generate = rng.unit() < 0.2;
@@ -283,6 +281,13 @@ impl Recipe {
                 Solve::Shown => 0.0,
             };
             if free && stream(9).unit() < chance { View::Follow } else { View::Whole }
+        });
+
+        // Pipes are always 3D. In the other styles only followed mazes are, and
+        // only some of them.
+        let dimension = choices.dimension.unwrap_or_else(|| {
+            let solid = style == Style::Pipes || (view == View::Follow && stream(10).unit() < SOLID_SHARE);
+            if solid { Dimension::Solid } else { Dimension::Flat }
         });
 
         let cell = choices.cell.unwrap_or_else(|| {
@@ -402,10 +407,10 @@ mod tests {
             previous = Some(r);
         }
         assert_eq!(seen, [true; 5]);
-        // 1 in 8 followed, half each way, none with the answer only shown.
+        // 1 in 5 followed, half each way, none with the answer only shown.
         let [every_followed, route_followed, shown_followed] = followed;
-        assert!((250..375).contains(&every_followed), "{every_followed}");
-        assert!((250..375).contains(&route_followed), "{route_followed}");
+        assert!((430..570).contains(&every_followed), "{every_followed}");
+        assert!((430..570).contains(&route_followed), "{route_followed}");
         assert_eq!(shown_followed, 0);
         let [every, route, shown] = solves;
         assert!((2750..3250).contains(&every), "{every}");
@@ -563,26 +568,41 @@ mod tests {
     }
 
     #[test]
-    fn only_pipes_are_solid_unless_asked() {
+    fn pipes_are_always_solid_and_others_only_when_followed() {
         let mut previous = None;
-        let mut views = [0; 2];
+        let mut followed_others = [0; 2];
         for seed in 0..5000 {
             let r = Recipe::pick(seed, SCREEN, Choices::default(), previous.as_ref());
-            assert_eq!(r.dimension == Dimension::Solid, r.style == Style::Pipes, "{r:?}");
-            if r.dimension == Dimension::Solid {
-                views[r.view as usize] += 1;
+            if r.style == Style::Pipes {
+                assert_eq!(r.dimension, Dimension::Solid, "{r:?}");
+            } else if r.view == View::Whole {
+                assert_eq!(r.dimension, Dimension::Flat, "{r:?}");
+            } else {
+                followed_others[(r.dimension == Dimension::Solid) as usize] += 1;
             }
             previous = Some(r);
         }
-        // Pipes are whole or followed as often as any style.
-        let [whole, followed] = views;
-        assert!(followed > 0 && whole > 4 * followed, "{views:?}");
+        // About 60% of the followed mazes in the other styles are solid.
+        let [flat, solid] = followed_others;
+        assert!(flat > 0 && (1.2 * flat as f32..2.0 * flat as f32).contains(&(solid as f32)), "{followed_others:?}");
         let flat = Choices {
             style: Some(Style::Pipes),
             dimension: Some(Dimension::Flat),
             ..Default::default()
         };
         assert_eq!(Recipe::pick(1, SCREEN, flat, None).dimension, Dimension::Flat);
+    }
+
+    #[test]
+    fn every_style_is_sometimes_solid() {
+        let mut solid = [false; 5];
+        let mut previous = None;
+        for seed in 0..5000 {
+            let r = Recipe::pick(seed, SCREEN, Choices::default(), previous.as_ref());
+            solid[r.style as usize] |= r.dimension == Dimension::Solid;
+            previous = Some(r);
+        }
+        assert_eq!(solid, [true; 5]);
     }
 
     #[test]
