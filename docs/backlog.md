@@ -42,4 +42,36 @@ Wishes from Andy, not yet built. [The plan](plan.md) gives their order.
 - [ ] First release: where to publish it (the repository is private).
 - [x] Universal binary (Apple silicon and Intel). The Intel half is only
       load-tested under Rosetta.
-- [ ] Settings panel.
+
+## 0.2.0
+
+- [ ] Settings, on macOS and Windows (left out of 0.1.0: Andy, 2 December 2026).
+      Ideas, not agreed: which styles appear, how often 3D and followed rounds
+      (or off, for slower machines), solve display, pace, same or different
+      maze on each screen. A shared settings model, a Swift sheet on macOS and a
+      dialog on Windows.
+
+## Release readiness (README and docs)
+
+The README is a developer's working notes, so nobody reading it would download a
+release, let alone build from source. Rewrite it for users; it gates going public.
+
+- [ ] README for users, top to bottom:
+  - what Mazie is in two or three sentences, with a link to the original web version;
+  - screenshots showing the variety: styles (walls, lines, caves, pipes, neon), 3D and
+    followed rounds, palettes, portrait and multi-monitor; maybe a short GIF or clip of
+    a build and solve (Andy's call);
+  - download links per platform, and a short install and uninstall for macOS and Windows;
+  - what it does, and that any key or mouse movement ends it;
+  - honest limits (unsigned Windows build and SmartScreen warnings, and so on);
+  - build from source: short, at the bottom, linking to `docs/`.
+- [ ] Move the technical material out of the README into `docs/`: timings and trial
+      results to `docs/perf/`; signing, notarising and "things learnt the hard way" to
+      `docs/macos-packaging.md`; layout and status to `docs/development.md`. "Not yet
+      verified" stays here in the backlog.
+- [ ] Screenshots: capture a varied set of about 8 to 10 with the app's `--shot` mode on
+      the Mac, as small PNGs in `docs/images/`.
+- Order: the README needs real download links, so after the Windows installer and before
+  the first release. The screenshots and the docs split do not depend on the installer
+  and could go first.
+
