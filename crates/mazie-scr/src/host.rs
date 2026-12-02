@@ -106,6 +106,15 @@ fn black_background(window: &Window) {
     }
 }
 
+/// Puts the window back on exactly this rectangle, topmost.
+fn place(window: &Window, (x, y, width, height): (i32, i32, u32, u32)) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{HWND_TOPMOST, SWP_NOACTIVATE, SetWindowPos};
+    let Ok(handle) = window.window_handle() else { return };
+    let RawWindowHandle::Win32(handle) = handle.as_raw() else { return };
+    // SAFETY: the handle is our own live window.
+    unsafe { SetWindowPos(handle.hwnd.get() as _, HWND_TOPMOST, x, y, width as i32, height as i32, SWP_NOACTIVATE) };
+}
+
 /// One window with its own maze.
 struct Pane {
     window: Arc<Window>,
@@ -125,6 +134,8 @@ struct Pane {
     frames: u64,
     /// A saver window, not the preview: it takes the focus.
     fullscreen: bool,
+    /// Where a saver window must be: its monitor's rectangle.
+    rect: Option<(i32, i32, u32, u32)>,
 }
 
 impl Pane {
@@ -137,6 +148,9 @@ impl Pane {
     ) -> Result<Pane, String> {
         let surface = instance.create_surface(window.clone()).map_err(|e| e.to_string())?;
         let (adapter, device, queue) = request_device(instance, Some(&surface))?;
+        let window_rect = window
+            .current_monitor()
+            .map(|m| (m.position().x, m.position().y, m.size().width, m.size().height));
         let size = window.inner_size();
         let config = surface_config(&surface, &adapter, size.width, size.height, true)?;
         surface.configure(&device, &config);
@@ -162,6 +176,7 @@ impl Pane {
             status: "none yet",
             frames: 0,
             fullscreen,
+            rect: window_rect.filter(|_| fullscreen),
         };
         // The window was made hidden: draw one real frame, and only then show it.
         pane.draw(0.0);
@@ -175,8 +190,22 @@ impl Pane {
         Ok(pane)
     }
 
-    fn resize(&mut self, width: u32, height: u32) {
-        if width == 0 || height == 0 {
+    /// Called on a resize event. The event's size may be stale, so the window
+    /// is asked what size it is now; the swapchain is only rebuilt (slow, and
+    /// nothing is drawn meanwhile) if that really differs from what it has.
+    fn resize(&mut self) {
+        let size = self.window.inner_size();
+        let outer = self.window.outer_position().map(|p| (p.x, p.y)).unwrap_or_default();
+        log(&format!("{}: window is now {}x{} at {},{}", self.label, size.width, size.height, outer.0, outer.1));
+        if let Some((x, y, w, h)) = self.rect {
+            if (size.width, size.height) != (w, h) || outer != (x, y) {
+                log(&format!("{}: not on its monitor, placing it at {w}x{h} at {x},{y}", self.label));
+                place(&self.window, (x, y, w, h));
+                return;
+            }
+        }
+        let (width, height) = (size.width, size.height);
+        if width == 0 || height == 0 || (width, height) == (self.config.width, self.config.height) {
             return;
         }
         (self.config.width, self.config.height) = (width, height);
@@ -358,8 +387,8 @@ impl ApplicationHandler for App {
                 }
             }
             WindowEvent::Resized(size) => {
-                log(&format!("{}: resized to {}x{}", pane.label, size.width, size.height));
-                pane.resize(size.width, size.height)
+                log(&format!("{}: resize event {}x{}", pane.label, size.width, size.height));
+                pane.resize()
             }
             WindowEvent::Occluded(hidden) => log(&format!("{}: occluded {hidden}", pane.label)),
             WindowEvent::Focused(focused) => log(&format!("{}: focused {focused}", pane.label)),
