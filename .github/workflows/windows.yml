@@ -1,0 +1,40 @@
+name: Windows build
+
+# Run by hand (Actions tab, "Run workflow") so it only uses build minutes when asked.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Rust version
+        run: |
+          rustc --version
+          cargo --version
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Test
+        run: cargo test --workspace --release
+
+      - name: Build
+        run: cargo build --release -p mazie-app
+
+      - name: Collect
+        shell: bash
+        run: |
+          mkdir out
+          cp target/release/mazie-app.exe out/
+          cp LICENSE out/
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MazieSaver2-windows-x64
+          path: out/
+          if-no-files-found: error
