@@ -2,6 +2,9 @@
 //! See `args.rs` for what Windows asks of it.
 
 #![cfg_attr(not(windows), allow(dead_code))]
+// Not a console program, or Windows opens a console window beside the saver.
+// What it has to say goes to its log.
+#![cfg_attr(windows, windows_subsystem = "windows")]
 
 mod args;
 mod dismiss;

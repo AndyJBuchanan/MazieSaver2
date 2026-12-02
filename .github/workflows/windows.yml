@@ -57,6 +57,11 @@ jobs:
             if ($text -match "(?i)vcruntime140") { throw "$file still needs vcruntime140.dll" }
             Write-Host "$file $want"
           }
+          # The program type in the PE header: 2 is windowed, 3 is console.
+          $bytes = [IO.File]::ReadAllBytes("out\MazieSaver2.scr")
+          $type = [BitConverter]::ToUInt16($bytes, [BitConverter]::ToInt32($bytes, 0x3c) + 92)
+          if ($type -ne 2) { throw "MazieSaver2.scr is program type $type, so it would open a console" }
+          Write-Host "MazieSaver2.scr is a windowed program"
 
       - name: Installer
         shell: pwsh
