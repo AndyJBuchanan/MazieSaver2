@@ -1,0 +1,21 @@
+#!/bin/sh
+# Runs as root after the saver is in /Library/Screen Savers.
+#
+# 1. Remove an older copy the logged-in user installed by hand, so it cannot sit beside
+#    or shadow this one. Only a bundle with our own identifier is touched.
+# 2. Stop Apple's screensaver host, otherwise it keeps the previous build loaded.
+
+user=$(/usr/bin/stat -f %Su /dev/console 2>/dev/null)
+if [ -n "$user" ] && [ "$user" != root ]; then
+    home=$(/usr/bin/dscl . -read "/Users/$user" NFSHomeDirectory 2>/dev/null | /usr/bin/awk '{print $2}')
+    old="$home/Library/Screen Savers/MazieSaver2.saver"
+    if [ -n "$home" ] && [ -d "$old" ]; then
+        id=$(/usr/bin/defaults read "$old/Contents/Info" CFBundleIdentifier 2>/dev/null)
+        if [ "$id" = "uk.co.globbits.MazieSaver2" ]; then
+            /bin/rm -rf "$old"
+        fi
+    fi
+fi
+
+/usr/bin/pkill -x legacyScreenSaver || true
+exit 0

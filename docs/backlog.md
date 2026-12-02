@@ -34,6 +34,12 @@ Wishes from Andy, not yet built. [The plan](plan.md) gives their order.
 
 ## Release (macOS)
 
-- [ ] Notarise and staple the downloadable build.
-- [ ] Universal binary (Apple silicon and Intel), if Intel Macs matter.
+- [x] Notarise and staple the downloadable build: a signed `.pkg`
+      (`hosts/macos/package.sh`). Built and accepted by Apple.
+- [ ] The `.pkg` has been installed on four Apple silicon Macs and works, but the
+      saver was slow to become available in System Settings (not yet understood).
+      Not tried on an Intel Mac: the only one is out of action.
+- [ ] First release: where to publish it (the repository is private).
+- [x] Universal binary (Apple silicon and Intel). The Intel half is only
+      load-tested under Rosetta.
 - [ ] Settings panel.

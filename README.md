@@ -35,7 +35,9 @@ Works on macOS, as a window and as a screensaver. Not yet done:
   (seen on some Macs). Being investigated.
 - Frame rates drop on some Macs when several screens show a followed solve at
   once.
-- Notarised release builds, a settings panel, Windows and Raspberry Pi.
+- A settings panel, Windows and Raspberry Pi.
+- The notarised installer package builds, but has not yet been installed on a
+  clean download.
 
 Timings from several Macs are in `docs/perf`. See [the plan](docs/plan.md) and
 [the backlog](docs/backlog.md).
@@ -114,8 +116,9 @@ How well it keeps up goes to the system log (see below), a line for each maze an
 phase. `MAZIE_FEATURES=tour hosts/macos/build.sh` makes a test build whose first
 rounds on a full screen are pipes: whole, followed, then whole again.
 
-On another Mac, remove the download mark before double-clicking the saver, as it
-is not notarised: `xattr -dr com.apple.quarantine MazieSaver2.saver`.
+A copy of the `.saver` copied to another Mac, not installed from the package, is
+checked by Gatekeeper at first: remove the download mark with
+`xattr -dr com.apple.quarantine MazieSaver2.saver`.
 
 Install or update for the current user:
 
@@ -136,9 +139,33 @@ Messages from the saver:
 `CODESIGN_IDENTITY` is set, or is given in `hosts/macos/signing.local.env`
 (ignored by Git). Otherwise it signs ad hoc.
 
-Not yet done: notarising. It is not needed for a local build, but is for anything
-others download. The MID-Xfr-App project (`../MID-Xfr-App/scripts`) already does
-it with `notarytool` and a keychain profile; that profile has not been tried here.
+Anything others download is a notarised installer package:
+
+    hosts/macos/build.sh                      # signed .saver (needs a Developer ID Application identity)
+    hosts/macos/package.sh                    # makes build/MazieSaver2-<version>.pkg
+
+`package.sh` wraps the saver in a package that installs it to `/Library/Screen
+Savers`, signs it, submits it to Apple with `notarytool`, waits, staples the
+ticket, and checks it with `pkgutil`, `stapler validate` and `spctl`. It also
+removes an older copy that the logged-in user installed by hand, and stops
+Apple's screensaver host so an upgrade is not left running the old build. System
+Settings only looks for savers when it starts, so a saver installed while it is
+open does not appear until it is quit and reopened; the installer's first screen
+asks people to quit it, and its last says what to do if they did not. The
+version comes from `hosts/macos/Info.plist`. `SKIP_NOTARIZE=1` signs without
+submitting. The installer needs macOS 13 or later.
+
+It reads three settings from the environment or `hosts/macos/signing.local.env`
+(ignored by Git; nothing secret is in the repository):
+
+| Setting | What it is |
+|---|---|
+| `CODESIGN_IDENTITY` | Developer ID Application certificate, from `security find-identity -v -p codesigning` |
+| `INSTALLER_IDENTITY` | Developer ID Installer certificate, from `security find-identity -v \| grep Installer` |
+| `NOTARY_KEYCHAIN_PROFILE` | A `notarytool` profile, made once with `xcrun notarytool store-credentials` (it holds the Apple ID and app-specific password in the keychain). The one from MID-Xfr-App is reused |
+
+To remove the saver: `hosts/macos/uninstall.sh`, or delete
+`/Library/Screen Savers/MazieSaver2.saver`.
 
 ### Things learnt the hard way
 
