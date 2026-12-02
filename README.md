@@ -40,7 +40,6 @@ key or mouse movement ends the screensaver, as usual. There are no settings yet.
 
 Get the latest version from the
 [releases page](https://github.com/AndyJBuchanan/MazieSaver2/releases/latest).
-**The first version, 0.1.0, has not been released yet.**
 
 | System | File | Needs |
 |---|---|---|

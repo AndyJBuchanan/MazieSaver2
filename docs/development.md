@@ -21,7 +21,7 @@ unsure.
 
 ## Status (2 December 2026)
 
-Version 0.1.0, not yet released. The macOS screensaver and installer package, and
+Version 0.1.0, the first release. The macOS screensaver and installer package, and
 the Windows screensaver and installer, work. Raspberry Pi has not been built.
 Neither platform has settings yet. Known problems and unverified points are in
 the [backlog](backlog.md), measurements in [perf](perf/README.md).

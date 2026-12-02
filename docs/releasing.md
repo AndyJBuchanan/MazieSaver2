@@ -48,4 +48,5 @@ On a `release/` branch the builds stop if the branch name and the version differ
 it is ready to publish, make `release/0.1.0`, release and publish from there, and
 merge it into `main` by pull request.
 
-Where releases are published is not yet decided.
+Releases are published on this repository's GitHub Releases page, tagged
+`vX.Y.Z`, with the macOS package and the Windows installer attached.

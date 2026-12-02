@@ -39,7 +39,7 @@ Wishes from Andy, not yet built. [The plan](plan.md) gives their order.
 - [ ] The `.pkg` has been installed on four Apple silicon Macs and works, but the
       saver was slow to become available in System Settings (not yet understood).
       Also tested on an Intel Mac.
-- [ ] First release: where to publish it (the repository is private).
+- [x] First release, 0.1.0, published on GitHub Releases.
 - [x] Universal binary (Apple silicon and Intel).
 
 ## 0.2.0
@@ -55,9 +55,8 @@ Wishes from Andy, not yet built. [The plan](plan.md) gives their order.
 - [x] README for users, with screenshots in `docs/images/`. No clip for now.
 - [x] Technical material moved to [development](development.md),
       [macOS packaging](macos-packaging.md) and [performance](perf/README.md).
-- [ ] The README's download links point to this repository's GitHub Releases
-      page. Check them when publishing (change them if releases go elsewhere), and
-      remove the "not yet released" line.
+- [ ] The README's download links work for others only once the repository is
+      public.
 
 ## Not yet verified or handled
 
