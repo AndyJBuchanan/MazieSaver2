@@ -3,7 +3,8 @@
 # It holds Apple silicon and, if Rust has the target, Intel code:
 #   rustup target add x86_64-apple-darwin
 # For macOS 13 or later: older Intel support is missing from the current tools.
-# MAZIE_FEATURES=tour makes the test build which opens with chosen pipe rounds.
+# MAZIE_FEATURES=tour makes the test build which opens with chosen pipe rounds, and
+# MAZIE_FEATURES=hedge one which opens with a hedge maze.
 #
 # Set CODESIGN_IDENTITY (or put it in hosts/macos/signing.local.env, which Git
 # ignores) to sign with a Developer ID. Without it the build is ad-hoc signed.
@@ -13,6 +14,9 @@ PATH="$HOME/.cargo/bin:$PATH"
 VERSION=$(scripts/version.sh)
 MAZIE_BUILD=$(scripts/version.sh build)
 export MAZIE_BUILD
+# Panic messages hold source paths: leave out whose computer it was. The -oso_prefix
+# below does the same for the linker's notes.
+export RUSTFLAGS="${RUSTFLAGS:-} --remap-path-prefix=$HOME=~"
 
 OUT=build/MazieSaver2.saver
 rm -rf "$OUT"
@@ -30,7 +34,7 @@ for arch in arm64:aarch64 x86_64:x86_64; do
         continue
     fi
     cargo build --release -p mazie-saver --target "$target" --features "${MAZIE_FEATURES:-}"
-    swiftc -O -target "$arch-apple-macos13.0" -emit-library -Xlinker -bundle -module-name MazieSaver2 \
+    swiftc -O -target "$arch-apple-macos13.0" -emit-library -Xlinker -bundle -Xlinker -oso_prefix -Xlinker "$PWD/" -module-name MazieSaver2 \
         -import-objc-header hosts/macos/mazie.h \
         hosts/macos/MazieSaver2View.swift "target/$target/release/libmazie_saver.a" \
         -framework ScreenSaver -framework AppKit -framework Metal -framework QuartzCore \

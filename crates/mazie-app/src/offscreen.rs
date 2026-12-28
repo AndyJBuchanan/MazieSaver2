@@ -55,7 +55,7 @@ pub fn bench() -> Result<(), String> {
     let texture = target(&device, sw, sh);
     let view = texture.create_view(&Default::default());
     let screen = Screen { width: sw, height: sh, scale: 2.0 };
-    let styles = Style::ALL.map(|s| (s, 12));
+    let styles = Style::MAZES.map(|s| (s, 12));
     // Then the largest mazes: tiny cells, down to less than a pixel each.
     for (style, cell) in styles.into_iter().chain([(Style::Walls, 6), (Style::Walls, 2), (Style::Walls, 1)]) {
         let mut times = [0.0; 3];
@@ -74,6 +74,7 @@ pub fn bench() -> Result<(), String> {
                 layout: None,
                 // Flat, pipes too, to compare with earlier figures.
                 dimension: Some(Dimension::Flat),
+                no_hedges: true,
             };
             let mut show = Show::new(&device, FORMAT, screen, choices, 1);
             if building {
@@ -116,7 +117,7 @@ pub fn bench() -> Result<(), String> {
     let (w, h) = show.size();
     println!("whole maze 3d pipes {w}x{h} at {sw}x{sh}: {time:.2} ms per frame while solving");
     // The same maze followed flat and in 3D, in each style 3D has.
-    for (style, dimension) in Style::ALL.into_iter().flat_map(|s| Dimension::ALL.map(|d| (s, d))) {
+    for (style, dimension) in Style::MAZES.into_iter().flat_map(|s| Dimension::ALL.map(|d| (s, d))) {
         let choices = Choices {
             style: Some(style),
             palette: Some(0),

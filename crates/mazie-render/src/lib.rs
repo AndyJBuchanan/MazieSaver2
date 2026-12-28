@@ -1,6 +1,7 @@
 //! wgpu drawing and playback. Knows nothing about windows or screensavers.
 
 mod camera;
+mod hedge;
 mod pace;
 mod palette;
 mod picture;

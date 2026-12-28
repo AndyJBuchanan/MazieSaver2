@@ -7,6 +7,7 @@ use std::ffi::{CString, c_char, c_void};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 pub struct Saver {
+    instance: wgpu::Instance,
     surface: wgpu::Surface<'static>,
     config: wgpu::SurfaceConfiguration,
     device: wgpu::Device,
@@ -17,10 +18,16 @@ pub struct Saver {
     line: CString,
 }
 
-/// With the `tour` feature, for testing: on a full screen, the first rounds are
-/// pipes seen whole, followed, then whole again.
+/// For testing, on a full screen. With the `tour` feature the first rounds are pipes
+/// seen whole, followed, then whole again; with `hedge`, the first is a hedge maze.
 fn opening(screen: Screen) -> Vec<Choices> {
-    if !cfg!(feature = "tour") || screen.width < 1000 {
+    if screen.width < 1000 {
+        return Vec::new();
+    }
+    if cfg!(feature = "hedge") {
+        return vec![Choices { style: Some(Style::Hedge), ..Default::default() }];
+    }
+    if !cfg!(feature = "tour") {
         return Vec::new();
     }
     let pipes = |view, solve| Choices {
@@ -46,7 +53,7 @@ impl Saver {
         surface.configure(&device, &config);
         let screen = Screen { width: config.width, height: config.height, scale: scale.max(0.5) };
         let show = Show::with_opening(&device, config.format, screen, &opening(screen), Choices::default(), seed);
-        Ok(Saver { surface, config, device, queue, show, report: Report::default(), line: CString::default() })
+        Ok(Saver { instance, surface, config, device, queue, show, report: Report::default(), line: CString::default() })
     }
 
     fn frame(&mut self, seconds: f64) -> bool {
@@ -55,7 +62,7 @@ impl Saver {
         let at = At {
             seed: recipe.seed,
             phase: self.show.phase().name(),
-            small: self.show.small(),
+            eased: self.show.eased(),
         };
         let ((width, height), size) = (self.show.size(), (self.config.width, self.config.height));
         self.report.frame(at, seconds, shown, || {
@@ -64,8 +71,21 @@ impl Saver {
         shown
     }
 
+    /// Start afresh on the graphics chip, which gives back what a hedge round needed.
+    /// Takes about a tenth of a second, while the screen is dark between rounds.
+    fn renew(&mut self) {
+        // Failing that, the old one still works.
+        let Ok((_, device, queue)) = request_device(&self.instance, Some(&self.surface)) else { return };
+        self.surface.configure(&device, &self.config);
+        self.show.renew(&device);
+        (self.device, self.queue) = (device, queue);
+    }
+
     fn draw(&mut self, seconds: f64) -> bool {
         self.show.advance(&self.device, seconds.clamp(0.0, 0.1));
+        if self.show.spent() {
+            self.renew();
+        }
         use wgpu::CurrentSurfaceTexture as Next;
         let texture = match self.surface.get_current_texture() {
             Next::Success(t) | Next::Suboptimal(t) => t,

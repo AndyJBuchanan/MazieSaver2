@@ -12,3 +12,5 @@ crate-type = ["staticlib"]
 [features]
 # For testing: the first rounds on a full screen are chosen pipe rounds.
 tour = []
+# The first round on a full screen is a hedge maze.
+hedge = []

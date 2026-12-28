@@ -16,6 +16,7 @@ browser.
 | ![Walls in 3D, seen close up](docs/images/walls-3d.png)<br>3D walls, with the view following the solve | ![A maze part way through being generated](docs/images/building.png)<br>A maze being built, shaded by distance |
 | ![Neon walls in 3D, with a glowing route](docs/images/neon-3d.png)<br>3D neon | ![Caves in 3D, seen close up](docs/images/caves-3d.png)<br>3D caves |
 | ![A finished route across a blue maze](docs/images/finished-route.png)<br>The finished answer, shown at once | ![Pipes on a portrait screen](docs/images/portrait.png)<br>Pipes on a portrait screen |
+| ![Walking between tall hedges with roses](docs/images/hedge-walk.png)<br>The hedge maze, walked through at eye level | ![The hedge maze from above, the way through marked with petals](docs/images/hedge-above.png)<br>The hedge maze from above, with the way through in petals |
 
 With more than one monitor, each gets its own maze, independently of the others.
 
@@ -23,7 +24,8 @@ With more than one monitor, each gets its own maze, independently of the others.
 
 Every maze is different, with a random mix of:
 
-- **Style:** walls, lines, neon, caves or pipes.
+- **Style:** walls, lines, neon, caves or pipes. About one round in ten is a
+  garden hedge maze instead, which you walk through at eye level.
 - **Size:** from large cells to very fine ones, filling the screen.
 - **Colour:** hand-picked palettes and generated ones.
 - **Building:** the maze is drawn as it is generated, or appears complete.
@@ -93,6 +95,10 @@ Open Settings, Apps, Installed apps, find **MazieSaver2** and choose Uninstall.
   can run unseen alongside the visible one, using extra power.
 - Frame rates can drop on some machines, particularly with 3D or close-up rounds
   on more than one screen. A slower machine may draw some rounds less sharply.
+- Hedge mazes need more memory than the rest: about 700 MB on a 2940x1912 screen,
+  against under 300 MB. Only one screen shows them at a time. A machine too slow for
+  them draws them less sharply, then leaves them out.
+- Hedge mazes are new in 0.2.0 and have only been watched on an Apple M5 Mac.
 - Windows has been tried on only a few PCs. On one of them, a work PC, no
   screensaver of any kind starts by itself, though this one installs and
   previews.

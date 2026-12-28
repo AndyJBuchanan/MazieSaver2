@@ -26,6 +26,7 @@ Wishes from Andy, not yet built. [The plan](plan.md) gives their order.
 - [ ] Animated generation, 2D and 3D, as the Unity demo had. 2D is in, with
       distance shading; 3D is to come.
 - [ ] More solvers (dead-end filling, flood fill, wall follower, A*).
+- [x] Hedge maze walked through at eye level, 1 round in 10.
 
 ## Platforms
 
@@ -42,7 +43,7 @@ Wishes from Andy, not yet built. [The plan](plan.md) gives their order.
 - [x] First release, 0.1.0, published on GitHub Releases.
 - [x] Universal binary (Apple silicon and Intel).
 
-## 0.2.0
+## After 0.2.0
 
 - [ ] Settings, on macOS and Windows (left out of 0.1.0: Andy, 2 December 2026).
       Ideas, not agreed: which styles appear, how often 3D and followed rounds
@@ -56,12 +57,13 @@ Wishes from Andy, not yet built. [The plan](plan.md) gives their order.
 - [x] Technical material moved to [development](development.md),
       [macOS packaging](macos-packaging.md) and [performance](perf/README.md).
 - [x] Repository tidied and made public.
-- [ ] Next release: keep build paths (which hold the builder's account name) out
-      of the macOS saver, for example with `--remap-path-prefix` in
-      `hosts/macos/build.sh`.
+- [x] Build paths (which hold the builder's account name) kept out of the macOS saver.
 
 ## Not yet verified or handled
 
+- Hedge mazes: watched only on an Apple M5, on mains power. Speed elsewhere is
+  [estimated](perf/README.md#hedge-mazes-estimated). On Windows it is not known whether
+  the graphics memory is given back after a round, as the macOS saver sees to.
 - Raspberry Pi: not built or run.
 - Memory and process behaviour over long runs.
 - macOS before 26 loading the saver from `/Library/Screen Savers`, and the
