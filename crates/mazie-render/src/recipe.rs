@@ -1,6 +1,7 @@
 //! What each maze looks like and how it plays. No graphics or OS calls.
 
 use crate::palette::{self, PALETTES, Palette};
+use crate::settings::{Pace, Settings};
 use mazie_core::{Layout, Rng};
 
 /// Every maze has at least this many cells each way, screen permitting.
@@ -35,10 +36,6 @@ const SOLID_SHARE: f32 = 0.6;
 /// On screens shorter than this on the longer side, such as a preview, mazes are
 /// only followed when asked for.
 const FOLLOW_SCREEN: u32 = 1000;
-
-/// The chance of a hedge maze after any other round, there being none straight after
-/// one: 1 round in 10. Like followed mazes, not on small screens.
-const HEDGE_CHANCE: f32 = 1.0 / 9.0;
 
 const BUILD_CELLS_PER_SECOND: f64 = 4000.0;
 const SHORTEST_BUILD: f64 = 4.0;
@@ -187,6 +184,27 @@ pub struct Choices {
     pub dimension: Option<Dimension>,
     /// Leave hedge mazes out of the random mix.
     pub no_hedges: bool,
+    /// What the rest are picked from.
+    pub settings: Settings,
+}
+
+impl Choices {
+    /// Whether nothing is fixed which a hedge maze could not follow.
+    fn any(&self) -> bool {
+        self.style.is_none()
+            && self.cell.is_none()
+            && self.palette.is_none()
+            && self.animate_build.is_none()
+            && self.solve.is_none()
+            && self.view.is_none()
+            && self.layout.is_none()
+            && self.dimension.is_none()
+    }
+
+    /// Whether every round is a hedge maze, where there can be one.
+    pub(crate) fn only_hedges(&self) -> bool {
+        self.style == Some(Style::Hedge) || (self.any() && !self.no_hedges && self.settings.only_hedges())
+    }
 }
 
 /// Everything about one maze. The seed also gives the maze itself.
@@ -205,6 +223,7 @@ pub struct Recipe {
     pub view: View,
     pub layout: Layout,
     pub dimension: Dimension,
+    pub(crate) pace: Pace,
     /// One bit per hand-picked palette shown since the last full round.
     used_palettes: u32,
     /// What the next maze should differ from: this one, or for a hedge maze the one
@@ -230,20 +249,15 @@ impl Recipe {
             },
             _ => choices,
         };
-        // Given its own chance, apart from the other styles.
-        let any = choices.style.is_none()
-            && choices.cell.is_none()
-            && choices.palette.is_none()
-            && choices.animate_build.is_none()
-            && choices.solve.is_none()
-            && choices.view.is_none()
-            && choices.layout.is_none()
-            && choices.dimension.is_none();
-        let hedge = any
+        let settings = choices.settings;
+        // Given its own chance, apart from the other styles, and with none straight
+        // after one. Like followed mazes, not on small screens.
+        let hedge = choices.any()
             && !choices.no_hedges
             && screen.width.max(screen.height) >= FOLLOW_SCREEN
-            && previous.is_none_or(|p| p.style != Style::Hedge)
-            && stream(11).unit() < HEDGE_CHANCE;
+            && (settings.only_hedges()
+                || previous.is_none_or(|p| p.style != Style::Hedge)
+                    && stream(11).unit() < settings.hedges.hedge_chance());
         let choices = if hedge { Choices { style: Some(Style::Hedge), ..choices } } else { choices };
         let after = previous.and_then(|p| p.after);
         // The hedge maze looks and plays one way.
@@ -255,18 +269,31 @@ impl Recipe {
                 view: Some(View::Follow),
                 layout: Some(Layout::Current),
                 dimension: Some(Dimension::Solid),
+                settings,
                 ..Default::default()
             },
             _ => choices,
         };
 
+        let looks = settings.looks();
         let mut rng = stream(1);
-        let style = choices.style.unwrap_or_else(|| loop {
-            let style = Style::MAZES[rng.below(Style::MAZES.len())];
-            if after.is_none_or(|a| a.0 != style) {
-                break style;
+        let style = choices.style.unwrap_or_else(|| {
+            let weights = looks.map(|l| l.often.weight());
+            let several = weights.iter().filter(|w| **w > 0).count() > 1;
+            loop {
+                let mut place = rng.below(weights.iter().sum());
+                let mut i = 0;
+                while place >= weights[i] {
+                    place -= weights[i];
+                    i += 1;
+                }
+                let style = Style::MAZES[i];
+                if !several || after.is_none_or(|a| a.0 != style) {
+                    break style;
+                }
             }
         });
+        let look = Style::MAZES.iter().position(|s| *s == style).map_or(looks[0], |i| looks[i]);
 
         // One time in five, a generated set.
         let mut rng = stream(2);
@@ -312,14 +339,19 @@ impl Recipe {
                 if draw < 0.5 { Solve::Every } else { Solve::Route }
             }
             (_, Some(solve)) => solve,
-            _ => match draw {
-                x if x < 0.6 => Solve::Every,
-                x if x < 0.85 => Solve::Route,
-                _ => Solve::Shown,
-            },
+            _ => {
+                // Those ticked, in the usual proportions.
+                let on = if settings.solves == [false; 3] { [true; 3] } else { settings.solves };
+                let end = |i: usize| if on[i] { [0.6, 0.25, 0.15][i] } else { 0.0f32 };
+                let ends = [end(0), end(0) + end(1), end(0) + end(1) + end(2)];
+                let draw = if on == [true; 3] { draw } else { draw * ends[2] };
+                let last = on.iter().rposition(|on| *on).expect("one is on");
+                Solve::ALL[(0..last).find(|&i| on[i] && draw < ends[i]).unwrap_or(last)]
+            }
         };
         let view = choices.view.unwrap_or_else(|| {
-            let free = choices.cell.is_none()
+            let free = look.follow
+                && choices.cell.is_none()
                 && screen.width.max(screen.height) >= FOLLOW_SCREEN
                 && after.is_none_or(|a| a.1 != View::Follow);
             let chance = match solve {
@@ -331,9 +363,11 @@ impl Recipe {
         });
 
         // Pipes are always 3D. In the other styles only followed mazes are, and
-        // only some of them.
+        // only some of them, unless the settings say all or none.
         let dimension = choices.dimension.unwrap_or_else(|| {
-            let solid = style == Style::Pipes || (view == View::Follow && stream(10).unit() < SOLID_SHARE);
+            let solid = style == Style::Pipes
+                || !look.flat
+                || (look.solid && view == View::Follow && stream(10).unit() < SOLID_SHARE);
             if solid { Dimension::Solid } else { Dimension::Flat }
         });
 
@@ -361,13 +395,16 @@ impl Recipe {
             cell: cell.max(1),
             palette,
             wall: 0.15 + 0.15 * stream(5).unit(),
-            animate_build: choices.animate_build.unwrap_or_else(|| stream(8).unit() < 0.5),
+            animate_build: choices.animate_build.unwrap_or_else(|| {
+                if settings.animated == settings.instant { stream(8).unit() < 0.5 } else { settings.animated }
+            }),
             solve,
             view,
             layout: choices
                 .layout
                 .unwrap_or_else(|| Layout::ALL[stream(7).below(Layout::ALL.len())]),
             dimension,
+            pace: settings.pace(),
             used_palettes,
             after: if style == Style::Hedge { after } else { Some((style, view, palette.name)) },
         }
@@ -436,6 +473,7 @@ mod tests {
         layout: None,
         dimension: None,
         no_hedges: true,
+        settings: Settings::DEFAULT,
     };
 
     #[test]
@@ -480,6 +518,32 @@ mod tests {
         assert!((500..1000).contains(&shown), "{shown}");
         assert!((2200..2800).contains(&web), "{web}");
         assert!((2200..2800).contains(&built), "{built}");
+    }
+
+    /// A number that changes if anything about these rounds does.
+    fn fingerprint(screen: Screen, choices: Choices) -> u64 {
+        let mut hash = 0xcbf2_9ce4_8422_2325u64;
+        let mut previous: Option<Recipe> = None;
+        for seed in 0..20_000 {
+            let r = Recipe::pick(seed, screen, choices, previous.as_ref());
+            for byte in format!("{} {:?} {}\n", r.describe(), r.palette, r.wall).bytes() {
+                hash = (hash ^ byte as u64).wrapping_mul(0x100_0000_01b3);
+            }
+            previous = Some(r);
+        }
+        hash
+    }
+
+    /// The numbers are from version 0.2.0, which had no settings.
+    #[test]
+    fn without_settings_the_rounds_are_those_of_before() {
+        let small = Screen { width: 300, height: 190, scale: 4.0 / 3.0 };
+        let found = [
+            fingerprint(SCREEN, Choices::default()),
+            fingerprint(SCREEN, NO_HEDGES),
+            fingerprint(small, Choices::default()),
+        ];
+        assert_eq!(found, [1905679768447058157, 2933345780568759319, 5115790274258499002]);
     }
 
     #[test]
@@ -582,7 +646,7 @@ mod tests {
             view: None,
             layout: Some(Layout::Web),
             dimension: None,
-            no_hedges: false,
+            ..Default::default()
         };
         let r = Recipe::pick(1, SCREEN, choices, None);
         assert_eq!((r.style, r.cell, r.palette, r.solve), (Style::Pipes, 40, PALETTES[2], Solve::Shown));
@@ -609,7 +673,7 @@ mod tests {
                 view: Some(r.view),
                 layout: Some(r.layout),
                 dimension: Some(r.dimension),
-                no_hedges: false,
+                ..Default::default()
             };
             let again = Recipe::pick(seed, SCREEN, choices, None);
             assert_eq!(again.describe(), r.describe());
@@ -741,5 +805,67 @@ mod tests {
         assert_eq!(solve_seconds(10_000_000), 90.0);
         assert_eq!([100, 40_000, 10_000_000].map(build_seconds), [4.0, 10.0, 20.0]);
         assert_eq!([100, 3_000, 1_000_000].map(trace_seconds), [3.0, 6.0, 10.0]);
+    }
+
+    /// Rounds picked in turn with these settings.
+    fn rounds(settings: &str) -> Vec<Recipe> {
+        let choices = Choices { settings: Settings::parse(settings), ..Default::default() };
+        let mut rounds: Vec<Recipe> = Vec::new();
+        for seed in 0..4000 {
+            rounds.push(Recipe::pick(seed, SCREEN, choices, rounds.last()));
+        }
+        rounds
+    }
+
+    #[test]
+    fn settings_say_which_looks_come_up() {
+        let rounds = rounds(
+            "walls=2d+follow lines=3d+follow pipes=3d neon=2d+3d caves=off hedges=off solve=every+route build=instant",
+        );
+        let mut followed = [0; 5];
+        for r in &rounds {
+            let solid = matches!(r.style, Style::Lines | Style::Pipes);
+            assert_eq!(r.dimension == Dimension::Solid, solid, "{r:?}");
+            assert!(!matches!(r.style, Style::Caves | Style::Hedge), "{r:?}");
+            assert!(r.solve != Solve::Shown && !r.animate_build, "{r:?}");
+            followed[r.style as usize] += (r.view == View::Follow) as u32;
+        }
+        assert!(followed[0] > 100 && followed[1] > 100, "{followed:?}");
+        assert_eq!(followed[2..], [0; 3]);
+        assert!(rounds.windows(2).all(|r| r[0].style != r[1].style));
+        assert!(rounds.iter().any(|r| r.solve == Solve::Every) && rounds.iter().any(|r| r.solve == Solve::Route));
+    }
+
+    #[test]
+    fn settings_say_how_often() {
+        let count = |rounds: &[Recipe], style| rounds.iter().filter(|r| r.style == style).count();
+        let mixed = rounds("walls=2d+rare neon=2d+often hedges=often");
+        let (walls, lines, neon) =
+            (count(&mixed, Style::Walls), count(&mixed, Style::Lines), count(&mixed, Style::Neon));
+        assert!(walls * 2 < lines && lines * 3 < neon * 2, "{walls} {lines} {neon}");
+        assert!((900..1100).contains(&count(&mixed, Style::Hedge)));
+        assert!((90..180).contains(&count(&rounds("hedges=rare"), Style::Hedge)));
+        // One style alone, over and over.
+        let off = "lines=off pipes=off neon=off caves=off";
+        assert!(rounds(&format!("{off} hedges=off")).iter().all(|r| r.style == Style::Walls));
+        // Hedges alone, but not on a small screen.
+        let only = format!("walls=off {off}");
+        assert!(rounds(&only).iter().all(|r| r.style == Style::Hedge));
+        let choices = Choices { settings: Settings::parse(&only), ..Default::default() };
+        assert!(choices.only_hedges());
+        let small = Screen { width: 300, height: 190, scale: 2.0 };
+        assert_ne!(Recipe::pick(1, small, choices, None).style, Style::Hedge);
+        assert_ne!(Recipe::pick(1, SCREEN, Choices { no_hedges: true, ..choices }, None).style, Style::Hedge);
+    }
+
+    #[test]
+    fn only_the_solves_ticked_are_picked() {
+        for (text, on) in [("every", [1, 0, 0]), ("route", [0, 1, 0]), ("shown", [0, 0, 1]), ("every+shown", [1, 0, 1]), ("", [1, 1, 1])] {
+            let mut seen = [0; 3];
+            for r in rounds(&format!("hedges=off solve={text}")) {
+                seen[r.solve as usize] = 1;
+            }
+            assert_eq!(seen, on, "{text}");
+        }
     }
 }

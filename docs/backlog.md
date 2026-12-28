@@ -45,11 +45,12 @@ Wishes from Andy, not yet built. [The plan](plan.md) gives their order.
 
 ## After 0.2.0
 
-- [ ] Settings, on macOS and Windows (left out of 0.1.0: Andy, 2 December 2026).
-      Ideas, not agreed: which styles appear, how often 3D and followed rounds
-      (or off, for slower machines), solve display, pace, same or different
-      maze on each screen. A shared settings model, a Swift sheet on macOS and a
-      dialog on Windows.
+- [x] Settings, on macOS and Windows: styles, 2D, 3D and followed for each, how often,
+      solve, build, speed, longest round, start seed.
+- [ ] See the Windows settings dialog on Windows before release. The "Windows build"
+      workflow opens it, tests it and keeps a picture.
+- [ ] Settings left out so far: colours, maze size, a different maze on each screen when
+      there is a start seed.
 
 ## Release readiness (README and docs)
 

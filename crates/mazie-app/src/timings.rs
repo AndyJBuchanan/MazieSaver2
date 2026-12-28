@@ -91,6 +91,7 @@ impl Case {
             layout: Some(Layout::Web),
             dimension: Some(self.dimension),
             no_hedges: true,
+            ..Default::default()
         }
     }
 

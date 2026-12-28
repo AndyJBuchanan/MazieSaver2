@@ -63,6 +63,37 @@ jobs:
           if ($type -ne 2) { throw "MazieSaver2.scr is program type $type, so it would open a console" }
           Write-Host "MazieSaver2.scr is a windowed program"
 
+      - name: Settings dialog
+        shell: pwsh
+        run: |
+          # Opens it as Windows would, and keeps a picture for looking at.
+          mkdir pictures
+          # A copy, as Windows adds arguments of its own to a .scr opened by name.
+          Copy-Item out\MazieSaver2.scr settings-check.exe
+          $run = Start-Process .\settings-check.exe -ArgumentList "/c" -PassThru
+          foreach ($i in 1..20) {
+            Start-Sleep -Milliseconds 500
+            $run.Refresh()
+            if ($run.HasExited) { throw "the settings ended with $($run.ExitCode)" }
+            if ($run.MainWindowTitle) { break }
+          }
+          $title = $run.MainWindowTitle
+          if ($title -notlike "MazieSaver2 * settings") { throw "the window is titled '$title'" }
+          Start-Sleep -Seconds 1
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          $area = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $image = New-Object System.Drawing.Bitmap $area.Width, $area.Height
+          [System.Drawing.Graphics]::FromImage($image).CopyFromScreen($area.Location, [System.Drawing.Point]::Empty, $area.Size)
+          $image.Save("$PWD\pictures\settings.png")
+          $run.CloseMainWindow() | Out-Null
+          if (-not $run.WaitForExit(5000)) { throw "the settings did not close" }
+          Write-Host "$title opened and closed"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pictures
+          path: pictures/
+
       - name: Installer
         shell: pwsh
         run: |

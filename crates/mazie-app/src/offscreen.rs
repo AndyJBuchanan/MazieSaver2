@@ -75,6 +75,7 @@ pub fn bench() -> Result<(), String> {
                 // Flat, pipes too, to compare with earlier figures.
                 dimension: Some(Dimension::Flat),
                 no_hedges: true,
+                ..Default::default()
             };
             let mut show = Show::new(&device, FORMAT, screen, choices, 1);
             if building {
@@ -116,6 +117,15 @@ pub fn bench() -> Result<(), String> {
     let time = time_frames(&device, &queue, &mut show, &view, (sw, sh))?;
     let (w, h) = show.size();
     println!("whole maze 3d pipes {w}x{h} at {sw}x{sh}: {time:.2} ms per frame while solving");
+    // The other styles whole in 3D, as the settings allow, at their smallest cells.
+    for style in Style::MAZES.into_iter().filter(|s| *s != Style::Pipes) {
+        let choices = Choices { style: Some(style), cell: Some(10), dimension: Some(Dimension::Solid), ..choices };
+        let mut show = Show::new(&device, FORMAT, screen, choices, 1);
+        show.skip_to(Phase::Solve, 0.5);
+        let time = time_frames(&device, &queue, &mut show, &view, (sw, sh))?;
+        let (w, h) = show.size();
+        println!("whole maze 3d {} {w}x{h} at {sw}x{sh}: {time:.2} ms per frame while solving", style.name());
+    }
     // The same maze followed flat and in 3D, in each style 3D has.
     for (style, dimension) in Style::MAZES.into_iter().flat_map(|s| Dimension::ALL.map(|d| (s, d))) {
         let choices = Choices {

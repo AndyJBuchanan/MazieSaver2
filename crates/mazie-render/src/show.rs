@@ -8,32 +8,79 @@ use mazie_core::{Builder, Maze};
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, Weak, mpsc};
 
+/// Several copies of a saver may run for one screen, only one of them seen, and none can
+/// tell which. The newest most likely is, so the others leave the hedges to it.
+#[derive(Debug)]
+struct Copy {
+    screen: u64,
+    /// Newer copies have higher numbers.
+    number: u64,
+}
+
+/// Those running in this process, by screen and number.
+static COPIES: Mutex<Vec<(u64, u64)>> = Mutex::new(Vec::new());
+
+fn copies() -> std::sync::MutexGuard<'static, Vec<(u64, u64)>> {
+    COPIES.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+impl Copy {
+    fn new(screen: u64, number: u64) -> Copy {
+        copies().push((screen, number));
+        Copy { screen, number }
+    }
+
+    /// Whether there is a newer one for the same screen.
+    fn outdated(&self) -> bool {
+        copies().iter().any(|c| c.0 == self.screen && c.1 > self.number)
+    }
+}
+
+impl Drop for Copy {
+    fn drop(&mut self) {
+        let mut copies = copies();
+        if let Some(i) = copies.iter().position(|c| *c == (self.screen, self.number)) {
+            copies.swap_remove(i);
+        }
+    }
+}
+
 /// Hedges need far more memory than the rest, and a host may run several shows at
 /// once: one a screen, and macOS sometimes two for one screen. So only one show at a
 /// time has hedges. A round holds this from when it is picked until it is over.
 type Turn = Arc<()>;
 
-/// The turn now held, if any, by a show in this process.
-static TURN: Mutex<Weak<()>> = Mutex::new(Weak::new());
+/// Who has the turn, if any show does, and the screen and number of its copy.
+#[derive(Default)]
+struct Holder {
+    turn: Weak<()>,
+    copy: Option<(u64, u64)>,
+}
 
-/// Take the turn, or share it if this show has it already. None if another has.
-fn take_turn(turn: &Mutex<Weak<()>>, held: Option<&Turn>) -> Option<Turn> {
+/// The turn now held, if any, by a show in this process.
+static TURN: Mutex<Holder> = Mutex::new(Holder { turn: Weak::new(), copy: None });
+
+/// Take the turn, or share it if this show has it already. None if another has, unless
+/// that is an older copy for the same screen, which gives up its hedges at its next frame.
+fn take_turn(turn: &Mutex<Holder>, held: Option<&Turn>, copy: Option<(u64, u64)>) -> Option<Turn> {
     if let Some(held) = held {
         return Some(held.clone());
     }
-    let mut turn = turn.lock().unwrap_or_else(|e| e.into_inner());
-    if turn.strong_count() > 0 {
+    let mut holder = turn.lock().unwrap_or_else(|e| e.into_inner());
+    let older = matches!((holder.copy, copy), (Some(old), Some(new)) if old.0 == new.0 && old.1 < new.1);
+    if holder.turn.strong_count() > 0 && !older {
         return None;
     }
     let new = Turn::new(());
-    *turn = Arc::downgrade(&new);
+    *holder = Holder { turn: Arc::downgrade(&new), copy };
     Some(new)
 }
 
 /// Pick a round, with the turn if it is a hedge one. Another style takes the place of
 /// hedges if a different show has the turn.
 fn pick(
-    turn: &Mutex<Weak<()>>,
+    turn: &Mutex<Holder>,
+    copy: Option<(u64, u64)>,
     seed: u64,
     screen: Screen,
     choices: Choices,
@@ -44,7 +91,7 @@ fn pick(
     if recipe.style != Style::Hedge {
         return (recipe, None);
     }
-    match take_turn(turn, previous.and_then(|p| p.1)) {
+    match take_turn(turn, previous.and_then(|p| p.1), copy) {
         Some(turn) => (recipe, Some(turn)),
         None => (Recipe::pick(seed, screen, no_hedges(choices), before), None),
     }
@@ -135,6 +182,10 @@ pub struct Show {
     /// The share of the screen's width and height to draw at, if fixed by the
     /// caller.
     scale: Option<f32>,
+    /// Which of several copies this is, if the caller has said.
+    copy: Option<Copy>,
+    /// Leaving the hedges to a newer copy.
+    outdated: bool,
 }
 
 impl Show {
@@ -145,10 +196,12 @@ impl Show {
         choices: Choices,
         seed: u64,
     ) -> Self {
-        Self::with_opening(device, format, screen, &[], choices, seed)
+        Self::with_opening(device, format, screen, &[], choices, seed, None)
     }
 
-    /// The same, but with the first rounds' choices given in turn.
+    /// The same, but with the first rounds' choices given in turn. `copy` says which
+    /// screen this is for, and which copy it is of those in this process: newer ones
+    /// have higher numbers.
     pub fn with_opening(
         device: &wgpu::Device,
         format: wgpu::TextureFormat,
@@ -156,13 +209,14 @@ impl Show {
         opening: &[Choices],
         choices: Choices,
         seed: u64,
+        copy: Option<(u64, u64)>,
     ) -> Self {
         let limit = device.limits().max_texture_dimension_2d as usize;
         let mut opening: VecDeque<Choices> = opening.iter().copied().collect();
         let first = opening.pop_front().unwrap_or(choices);
-        let current = make_round(pick(&TURN, seed, screen, first, None), screen, limit);
+        let current = make_round(pick(&TURN, copy, seed, screen, first, None), screen, limit);
         let after = opening.pop_front().unwrap_or(choices);
-        let next = Self::following(&current, screen, after, limit);
+        let next = Self::following(&current, copy, screen, after, limit);
         let mut show = Show {
             device: device.clone(),
             format,
@@ -179,6 +233,8 @@ impl Show {
             pace: Pace::default(),
             hedge_pace: HedgePace::default(),
             scale: None,
+            copy: copy.map(|(screen, number)| Copy::new(screen, number)),
+            outdated: false,
         };
         show.make_view();
         show
@@ -216,9 +272,21 @@ impl Show {
         }
     }
 
-    fn following(after: &Round, screen: Screen, choices: Choices, limit: usize) -> mpsc::Receiver<Round> {
+    fn following(
+        after: &Round,
+        copy: Option<(u64, u64)>,
+        screen: Screen,
+        choices: Choices,
+        limit: usize,
+    ) -> mpsc::Receiver<Round> {
         let (recipe, turn) = (after.recipe(), after.turn());
-        prepare(pick(&TURN, recipe.seed.wrapping_add(1), screen, choices, Some((recipe, turn))), screen, limit)
+        let picked = pick(&TURN, copy, recipe.seed.wrapping_add(1), screen, choices, Some((recipe, turn)));
+        prepare(picked, screen, limit)
+    }
+
+    /// The screen and number of this copy.
+    fn place(&self) -> Option<(u64, u64)> {
+        self.copy.as_ref().map(|c| (c.screen, c.number))
     }
 
     pub fn recipe(&self) -> &Recipe {
@@ -287,15 +355,16 @@ impl Show {
     /// The share of the screen's width and height to draw at.
     fn drawing_scale(&self) -> f32 {
         self.scale.unwrap_or_else(|| {
-            if self.is_hedge() { self.hedge_pace.scale() } else { self.pace.scale(self.moving_pipes()) }
+            if self.is_hedge() { self.hedge_pace.scale() } else { self.pace.scale(self.redrawn_solid()) }
         })
     }
 
-    /// Whether the view is a 3D pipes one on the move.
-    fn moving_pipes(&self) -> bool {
+    /// Whether the view is a 3D one drawn afresh for every frame. Only pipes can be
+    /// redrawn in patches, while they are still.
+    fn redrawn_solid(&self) -> bool {
         let Round::Maze(playback) = &self.current else { return false };
         let recipe = &playback.recipe;
-        recipe.dimension == Dimension::Solid && recipe.style == Style::Pipes && playback.moving()
+        recipe.dimension == Dimension::Solid && (recipe.style != Style::Pipes || playback.moving())
     }
 
     /// The screen changed; later mazes are made to fit it.
@@ -314,18 +383,25 @@ impl Show {
 
     /// Move the animation on by `seconds`.
     pub fn advance(&mut self, device: &wgpu::Device, seconds: f64) {
-        self.pace.frame(seconds, self.moving_pipes());
-        if self.is_hedge() && self.hedge_pace.frame(seconds) && self.choices.style == Some(Style::Hedge) {
-            // The next is a hedge maze too, made ready before this was known.
-            self.next = Self::following(&self.current, self.screen, self.without_hedges(self.choices), self.limit);
+        self.pace.frame(seconds, self.redrawn_solid());
+        let outdated = self.copy.as_ref().is_some_and(Copy::outdated);
+        if outdated && !self.outdated {
+            // The next may be a hedge maze.
+            self.next = Self::following(&self.current, self.place(), self.screen, no_hedges(self.choices), self.limit);
         }
-        if !self.current.advance(seconds) {
+        self.outdated = outdated;
+        if self.is_hedge() && self.hedge_pace.frame(seconds) && self.choices.only_hedges() {
+            // The next is a hedge maze too, made ready before this was known.
+            self.next = Self::following(&self.current, self.place(), self.screen, self.without_hedges(self.choices), self.limit);
+        }
+        // An older copy leaves a hedge maze at once, as the newer one may have begun one.
+        if !self.current.advance(seconds) && !(outdated && self.is_hedge()) {
             return;
         }
         // If the next maze is not ready, keep showing this one.
         if let Ok(round) = self.next.try_recv() {
             let choices = self.opening.pop_front().unwrap_or(self.choices);
-            self.next = Self::following(&round, self.screen, self.without_hedges(choices), self.limit);
+            self.next = Self::following(&round, self.place(), self.screen, self.without_hedges(choices), self.limit);
             let hedge = self.is_hedge();
             self.current = round;
             self.spent = hedge && !self.is_hedge();
@@ -335,9 +411,9 @@ impl Show {
     }
 
     /// The same choices, or any other style in place of hedges once those have been
-    /// given up.
+    /// given up, or while they are left to a newer copy.
     fn without_hedges(&self, choices: Choices) -> Choices {
-        if self.hedge_pace.step < Step::GiveUp { choices } else { no_hedges(choices) }
+        if self.hedge_pace.step < Step::GiveUp && !self.outdated { choices } else { no_hedges(choices) }
     }
 
     /// Draw the maze into `target`.
@@ -385,34 +461,35 @@ mod tests {
         layout: None,
         dimension: None,
         no_hedges: false,
+        settings: crate::Settings::DEFAULT,
     };
 
     #[test]
     fn only_one_show_has_hedges_until_it_is_done_with_them() {
-        let turn = Mutex::new(Weak::new());
-        let (first, held) = pick(&turn, 1, SCREEN, HEDGE, None);
+        let turn = Mutex::new(Holder::default());
+        let (first, held) = pick(&turn, None, 1, SCREEN, HEDGE, None);
         assert_eq!(first.style, Style::Hedge);
-        let (second, none) = pick(&turn, 2, SCREEN, HEDGE, None);
+        let (second, none) = pick(&turn, None, 2, SCREEN, HEDGE, None);
         assert!(second.style != Style::Hedge && none.is_none());
         // The show with the turn may go on to another hedge round.
-        let (again, still) = pick(&turn, 3, SCREEN, HEDGE, Some((&first, held.as_ref())));
+        let (again, still) = pick(&turn, None, 3, SCREEN, HEDGE, Some((&first, held.as_ref())));
         assert_eq!(again.style, Style::Hedge);
         drop(held);
-        assert_ne!(pick(&turn, 4, SCREEN, HEDGE, None).0.style, Style::Hedge);
+        assert_ne!(pick(&turn, None, 4, SCREEN, HEDGE, None).0.style, Style::Hedge);
         drop(still);
-        assert_eq!(pick(&turn, 5, SCREEN, HEDGE, None).0.style, Style::Hedge);
+        assert_eq!(pick(&turn, None, 5, SCREEN, HEDGE, None).0.style, Style::Hedge);
     }
 
     #[test]
     fn two_shows_side_by_side_never_both_have_hedges() {
-        let turn = Mutex::new(Weak::new());
-        let start = |seed| pick(&turn, seed, SCREEN, Choices::default(), None);
+        let turn = Mutex::new(Holder::default());
+        let start = |seed| pick(&turn, None, seed, SCREEN, Choices::default(), None);
         let mut shows = [start(1), start(900_000)];
         let mut hedges = [0; 2];
         for round in 0..20_000 {
             let show = round % 2;
             let (recipe, held) = &shows[show];
-            let next = pick(&turn, recipe.seed + 1, SCREEN, Choices::default(), Some((recipe, held.as_ref())));
+            let next = pick(&turn, None, recipe.seed + 1, SCREEN, Choices::default(), Some((recipe, held.as_ref())));
             assert_eq!(next.0.style == Style::Hedge, next.1.is_some());
             shows[show] = next;
             assert!(shows.iter().any(|s| s.0.style != Style::Hedge), "both at round {round}");
@@ -423,13 +500,45 @@ mod tests {
     }
 
     #[test]
+    fn older_copies_for_a_screen_leave_hedges_to_the_newest() {
+        // Screen numbers no other test uses.
+        let (one, other) = (Copy::new(901, 1), Copy::new(902, 2));
+        assert!(!one.outdated() && !other.outdated());
+        let newer = Copy::new(901, 3);
+        assert!(one.outdated() && !newer.outdated() && !other.outdated());
+        // Started again, the old one is still old.
+        drop(one);
+        let one = Copy::new(901, 1);
+        assert!(one.outdated() && !newer.outdated());
+        drop(newer);
+        assert!(!one.outdated());
+    }
+
+    #[test]
+    fn a_newer_copy_takes_hedges_over_from_an_older_one() {
+        let turn = Mutex::new(Holder::default());
+        let on = |copy, seed| pick(&turn, Some(copy), seed, SCREEN, HEDGE, None);
+        let (_, old) = on((1, 5), 1);
+        assert!(old.is_some());
+        // Not one for another screen, nor an older one still.
+        assert!(on((2, 6), 2).1.is_none() && on((1, 4), 3).1.is_none());
+        let (_, new) = on((1, 6), 4);
+        assert!(new.is_some());
+        // The old one being done with its turn does not give the new one's away.
+        drop(old);
+        assert!(on((2, 7), 5).1.is_none());
+        drop(new);
+        assert!(on((2, 7), 6).1.is_some());
+    }
+
+    #[test]
     fn a_round_never_shown_gives_the_turn_back() {
-        let turn = Mutex::new(Weak::new());
-        let ready = prepare(pick(&turn, 1, SCREEN, HEDGE, None), SCREEN, 8192);
-        assert!(take_turn(&turn, None).is_none());
+        let turn = Mutex::new(Holder::default());
+        let ready = prepare(pick(&turn, None, 1, SCREEN, HEDGE, None), SCREEN, 8192);
+        assert!(take_turn(&turn, None, None).is_none());
         let round = ready.recv().unwrap();
-        assert!(take_turn(&turn, None).is_none());
+        assert!(take_turn(&turn, None, None).is_none());
         drop(round);
-        assert!(take_turn(&turn, None).is_some());
+        assert!(take_turn(&turn, None, None).is_some());
     }
 }

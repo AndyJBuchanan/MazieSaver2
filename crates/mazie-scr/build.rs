@@ -1,5 +1,5 @@
 //! Writes the version and build number into the Windows program, where Explorer
-//! shows them. Does nothing when building for, or on, anything else.
+//! shows them, and asks for the current look of buttons and lists in the settings. Does nothing when building for, or on, anything else.
 
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
@@ -11,6 +11,18 @@ fn main() {
 }
 
 #[cfg(windows)]
+const MANIFEST: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
+  <dependency>
+    <dependentAssembly>
+      <assemblyIdentity type="win32" name="Microsoft.Windows.Common-Controls" version="6.0.0.0"
+        processorArchitecture="*" publicKeyToken="6595b64144ccf1df" language="*"/>
+    </dependentAssembly>
+  </dependency>
+</assembly>
+"#;
+
+#[cfg(windows)]
 fn version_resource() {
     let part = |name: &str| std::env::var(name).ok().and_then(|v| v.parse::<u64>().ok()).unwrap_or(0);
     let (major, minor, patch) =
@@ -20,6 +32,7 @@ fn version_resource() {
     let number = major << 48 | minor << 32 | patch << 16 | build;
     let mut resource = winresource::WindowsResource::new();
     resource
+        .set_manifest(MANIFEST)
         .set("ProductName", "MazieSaver2")
         .set("FileDescription", "MazieSaver2 screen saver")
         .set("OriginalFilename", "MazieSaver2.scr")

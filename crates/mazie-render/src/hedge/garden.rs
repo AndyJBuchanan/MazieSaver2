@@ -589,7 +589,7 @@ mod tests {
 
     #[test]
     fn every_plant_is_in_one_clump_and_thins_out_in_order() {
-        let (maze, tour) = good_maze(1);
+        let (maze, tour) = good_maze(1, None);
         let stock = Stock::new(&maze, &tour.trail, 1);
         const ROW: usize = 13 * 4;
         let mut next = 0;
@@ -613,7 +613,7 @@ mod tests {
     #[test]
     fn what_can_be_seen_is_never_left_out() {
         for seed in 0..5 {
-            let (maze, tour) = good_maze(seed);
+            let (maze, tour) = good_maze(seed, None);
             let size = (maze.width, maze.height);
             let hedges = Hedges::new(&maze);
             for i in 0..40 {

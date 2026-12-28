@@ -27,6 +27,7 @@ final class MazieSaver2View: ScreenSaverView
     @objc private(set) var framesDrawn = 0
     private var failed = false
     private var ticks = 0
+    private var settingsUsed = ""
 
     // Several instances can share one host process (one per screen, plus the
     // preview), and their log lines are mixed. Each is numbered from 1 in its process.
@@ -155,6 +156,13 @@ final class MazieSaver2View: ScreenSaverView
     {
         super.startAnimation()
         lastFrame = CACurrentMediaTime()
+        // macOS starts the copies it already has again after Options and as the
+        // screensaver begins. The engine is made afresh at the next frame.
+        if engine != nil && Settings.stored != settingsUsed
+        {
+            note("settings have changed, starting again")
+            release()
+        }
         if orphaned { orphaned = false; note("resumed after being orphaned") }
         // Started while Settings is not running: no longer one of its previews.
         if !Self.settingsRunning { bornWithSettings = false }
@@ -165,6 +173,7 @@ final class MazieSaver2View: ScreenSaverView
     {
         note("stopAnimation, \(place)")
         super.stopAnimation()
+        if isPreview { settingsSheet.closeAlone() }
         release()
     }
 
@@ -218,11 +227,41 @@ final class MazieSaver2View: ScreenSaverView
         metalLayer.drawableSize = size
         // Smaller cells in the little preview.
         let cellScale = Float(isPreview ? scale * 2 / 3 : scale)
+        settingsUsed = Settings.stored
+        // macOS can run several copies for one screen, and does not say which is seen.
+        let screen = window?.screen?.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber
         engine = mazie_new(Unmanaged.passUnretained(metalLayer).toOpaque(),
                            UInt32(size.width), UInt32(size.height), cellScale,
-                           UInt64.random(in: .min ... .max))
+                           UInt64.random(in: .min ... .max), settingsUsed, screen?.uint32Value ?? 0, UInt32(id))
         failed = engine == nil
         log.notice("#\(self.id, privacy: .public) start \(Int(size.width), privacy: .public)x\(Int(size.height), privacy: .public), failed \(self.failed, privacy: .public)")
+    }
+
+    // The Options button in System Settings.
+    override var hasConfigureSheet: Bool { true }
+
+    private lazy var settingsSheet = SettingsSheet { [weak self] in
+        guard let self else { return }
+        self.note("settings saved: \(Settings.stored)")
+        // The preview starts again with them at its next frame. Other copies read them
+        // when they start.
+        self.release()
+        self.failed = false
+    }
+
+    override var configureSheet: NSWindow?
+    {
+        note("options asked for, \(place)")
+        settingsSheet.load()
+        // Choosing the saver again, or reopening the Screen Saver window, leaves
+        // macOS with a preview that is not on screen, and a sheet on it would not be
+        // either (macOS 26). So the settings then have a window of their own.
+        if let window, !window.occlusionState.contains(.visible)
+        {
+            note("preview not on screen, so options get their own window")
+            return settingsSheet.openAlone()
+        }
+        return settingsSheet.window
     }
 
     private func release()

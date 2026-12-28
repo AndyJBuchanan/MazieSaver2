@@ -9,6 +9,9 @@ Building, installing, signing and notarising the macOS screensaver.
     build/loadtest build/MazieSaver2.saver            # visible window
     build/loadtest build/MazieSaver2.saver --hidden   # window never shown
 
+    swiftc hosts/macos/settingstest.swift -o build/settingstest
+    build/settingstest build/MazieSaver2.saver        # uses the settings sheet
+
 It holds Apple silicon and Intel code (macOS 13 or later), the latter needing
 `rustup target add x86_64-apple-darwin`.
 
@@ -84,6 +87,15 @@ To remove the saver: `hosts/macos/uninstall.sh`, or delete
   skips every frame (black screen). The Metal layer's delegate in
   `MazieSaver2View.swift` reports no window, which avoids the check. The cost:
   wgpu no longer protects against stalls when the window really is hidden.
+- Choosing the saver again, or closing and reopening the Screen Saver window, makes
+  macOS swap in a preview that is not on screen, until System Settings is quit (seen on
+  macOS 26.7.1; other savers report it). It asks that one for its sheet, which is not on
+  screen either. So the settings then get a window of their own, and macOS an empty
+  sheet, which must be ended or Options does nothing the next time.
+- Each OK in the sheet makes macOS start one more full-size copy, unseen. They stop when
+  System Settings quits. Nothing says which copy is seen, so none is stopped sooner.
+  But older copies for a screen leave the hedge mazes to the newest (`Copy` in
+  `show.rs`): only one may have them at a time, and hidden copies were taking them all.
 - `NSLog` text is hidden as `<private>` in that host; use `Logger` with public
   values.
 - The saver exits the host process after `com.apple.screensaver.willstop`, a

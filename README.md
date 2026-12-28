@@ -36,7 +36,26 @@ Every maze is different, with a random mix of:
   when followed.
 
 A solve takes from several seconds to a few minutes, depending on the maze. Any
-key or mouse movement ends the screensaver, as usual. There are no settings yet.
+key or mouse movement ends the screensaver, as usual.
+
+## Settings
+
+On a Mac, choose **Options** beside the saver in System Settings. On Windows, choose
+**Settings** in Screen Saver Settings. The defaults give the mix described above.
+
+- **Each style:** 2D, 3D and whether some rounds are followed close up, and how often
+  the style appears: Off, Rare, Normal or Often. With 2D and 3D both ticked, only
+  followed rounds are ever in 3D; untick 2D and all of them are. Pipes are always 3D.
+- **Hedges:** how often only.
+- **Solve:** every step of the search, only the route, or only the answer.
+- **Build:** shown being built, or complete at once.
+- **Speed:** from a quarter to four times the usual. Close-up rounds change less than
+  that, and hedge mazes only a little, to stay comfortable to watch.
+- **Longest round:** longer rounds are speeded up to fit, and hedge mazes are chosen to.
+- **Start seed:** a number plays the same mazes every time, on the same size of screen
+  with the same settings. Empty gives different ones each time.
+
+Changes apply the next time the saver starts.
 
 ## Download
 
@@ -87,14 +106,14 @@ Open Settings, Apps, Installed apps, find **MazieSaver2** and choose Uninstall.
 
 ## Known limits
 
-- There are no settings: you cannot yet choose styles, colours or pace.
 - On a Mac, the saver can be slow to appear in System Settings after installing.
   If it is missing, or its preview is black, quit System Settings and open it
   again.
 - On some Macs, after System Settings has been used, a second copy of the saver
   can run unseen alongside the visible one, using extra power.
 - Frame rates can drop on some machines, particularly with 3D or close-up rounds
-  on more than one screen. A slower machine may draw some rounds less sharply.
+  on more than one screen. A slower machine may draw some rounds less sharply. Turning
+  off hedges and pipes, and unticking 3D for the rest, leaves only the light ones.
 - Hedge mazes need more memory than the rest: about 700 MB on a 2940x1912 screen,
   against under 300 MB. Only one screen shows them at a time. A machine too slow for
   them draws them less sharply, then leaves them out.

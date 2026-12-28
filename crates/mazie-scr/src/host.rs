@@ -1,10 +1,10 @@
 //! The Windows-only part: a window on each monitor (or the preview window),
-//! the log, and the settings message. Written without a Windows machine to
+//! and the log. Written without a Windows machine to
 //! hand; what the first Windows run shows is in the log.
 
 use crate::args::{Mode, parse};
 use crate::dismiss::Dismiss;
-use mazie_render::{At, Choices, Report, Screen, Show, request_device, surface_config, wgpu};
+use mazie_render::{At, Choices, Report, Screen, Settings, Show, request_device, surface_config, wgpu};
 use std::io::Write;
 use std::num::NonZeroIsize;
 use std::path::PathBuf;
@@ -20,7 +20,7 @@ use winit::window::{Window, WindowAttributes, WindowId, WindowLevel};
 // ---- the log: %LOCALAPPDATA%\MazieSaver2\saver.log ----
 
 /// "0.1.0 (build 42)"; the build number is given by whatever builds a release.
-fn version() -> String {
+pub fn version() -> String {
     format!("{} (build {})", env!("CARGO_PKG_VERSION"), option_env!("MAZIE_BUILD").unwrap_or("unnumbered"))
 }
 
@@ -38,7 +38,7 @@ fn started() -> Instant {
     *START.get_or_init(Instant::now)
 }
 
-fn log(text: &str) {
+pub fn log(text: &str) {
     let Some(path) = log_path() else { return };
     let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(path) else { return };
     let _ = writeln!(file, "[+{:8.3}s] {text}", started().elapsed().as_secs_f64());
@@ -62,16 +62,8 @@ fn start_log() {
 
 // ---- Windows calls ----
 
-fn wide(text: &str) -> Vec<u16> {
+pub fn wide(text: &str) -> Vec<u16> {
     text.encode_utf16().chain(Some(0)).collect()
-}
-
-fn settings() {
-    use windows_sys::Win32::UI::WindowsAndMessaging::{MB_ICONINFORMATION, MB_OK, MessageBoxW};
-    let text = wide(&format!("MazieSaver2 {}\n\nThere are no settings yet.", version()));
-    let title = wide("Mazie");
-    // SAFETY: both strings end in a zero and outlive the call.
-    unsafe { MessageBoxW(std::ptr::null_mut(), text.as_ptr(), title.as_ptr(), MB_OK | MB_ICONINFORMATION) };
 }
 
 /// The size of the preview window, or None if the handle is not a window.
@@ -84,7 +76,7 @@ fn preview_size(hwnd: isize) -> Option<(u32, u32)> {
     (ok != 0).then(|| ((rect.right - rect.left).max(1) as u32, (rect.bottom - rect.top).max(1) as u32))
 }
 
-fn window_exists(hwnd: isize) -> bool {
+pub fn window_exists(hwnd: isize) -> bool {
     use windows_sys::Win32::UI::WindowsAndMessaging::IsWindow;
     // SAFETY: any value may be asked about.
     unsafe { IsWindow(hwnd as _) != 0 }
@@ -149,6 +141,7 @@ impl Pane {
         window: Arc<Window>,
         label: String,
         seed: u64,
+        settings: Settings,
         fullscreen: bool,
     ) -> Result<Pane, String> {
         let surface = instance.create_surface(window.clone()).map_err(|e| e.to_string())?;
@@ -160,7 +153,8 @@ impl Pane {
         let config = surface_config(&surface, &adapter, size.width, size.height, true)?;
         surface.configure(&device, &config);
         let screen = Screen { width: config.width, height: config.height, scale: window.scale_factor() as f32 };
-        let show = Show::new(&device, config.format, screen, Choices::default(), seed);
+        let choices = Choices { settings, ..Default::default() };
+        let show = Show::new(&device, config.format, screen, choices, settings.seed.unwrap_or(seed));
         let info = adapter.get_info();
         log(&format!(
             "{label}: {} ({:?}), window {}x{}, scale {}",
@@ -329,6 +323,10 @@ impl App {
                 }
             }
         }
+        let settings = crate::dialog::load();
+        if settings != Settings::DEFAULT {
+            log(&format!("settings: {}", settings.text()));
+        }
         for (i, (attributes, label)) in windows.into_iter().enumerate() {
             let result = event_loop
                 .create_window(attributes)
@@ -338,7 +336,7 @@ impl App {
                     if self.mode == Mode::Screen {
                         window.set_cursor_visible(false);
                     }
-                    Pane::new(&instance, Arc::new(window), label.clone(), seed(i as u64), self.mode == Mode::Screen)
+                    Pane::new(&instance, Arc::new(window), label.clone(), seed(i as u64), settings, self.mode == Mode::Screen)
                 });
             match result {
                 Ok(pane) => self.panes.push(pane),
@@ -431,8 +429,8 @@ pub fn main() {
         }
     };
     log(&format!("mode {mode:?}"));
-    if mode == Mode::Settings {
-        settings();
+    if let Mode::Settings(parent) = mode {
+        crate::dialog::run(parent);
         return;
     }
     let result = EventLoop::new().map_err(|e| e.to_string()).and_then(|event_loop| {

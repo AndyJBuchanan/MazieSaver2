@@ -36,7 +36,7 @@ for arch in arm64:aarch64 x86_64:x86_64; do
     cargo build --release -p mazie-saver --target "$target" --features "${MAZIE_FEATURES:-}"
     swiftc -O -target "$arch-apple-macos13.0" -emit-library -Xlinker -bundle -Xlinker -oso_prefix -Xlinker "$PWD/" -module-name MazieSaver2 \
         -import-objc-header hosts/macos/mazie.h \
-        hosts/macos/MazieSaver2View.swift "target/$target/release/libmazie_saver.a" \
+        hosts/macos/MazieSaver2View.swift hosts/macos/SettingsSheet.swift "target/$target/release/libmazie_saver.a" \
         -framework ScreenSaver -framework AppKit -framework Metal -framework QuartzCore \
         -framework CoreGraphics -framework Foundation -liconv \
         -o "build/slices/MazieSaver2-$arch"
