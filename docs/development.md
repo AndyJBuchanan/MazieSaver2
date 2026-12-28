@@ -19,9 +19,9 @@ Priorities: **macOS first, Windows second**, Raspberry Pi (4 and 5) a distant
 third. Skip Pi work for now, but do not make choices that rule it out; ask if
 unsure.
 
-## Status (2 December 2026)
+## Status (28 December 2026)
 
-Version 0.1.0, the first release. The macOS screensaver and installer package, and
+Version 0.2.0 adds the hedge maze to 0.1.0, the first release. The macOS screensaver and installer package, and
 the Windows screensaver and installer, work. Raspberry Pi has not been built.
 Neither platform has settings yet. Known problems and unverified points are in
 the [backlog](backlog.md), measurements in [perf](perf/README.md).
@@ -31,7 +31,7 @@ the [backlog](backlog.md), measurements in [perf](perf/README.md).
 | Path | What it holds |
 |---|---|
 | `crates/mazie-core` | Maze generation and solving. No OS or graphics code. |
-| `crates/mazie-render` | Recipes, palettes, shader renderer (one texel per cell) and playback. |
+| `crates/mazie-render` | Recipes, palettes, shader renderer (one texel per cell) and playback. `src/hedge` is the hedge maze, drawn with triangles instead. |
 | `crates/mazie-app` | Development window, benchmark, picture export. |
 | `crates/mazie-saver` | C interface used by the macOS screensaver. |
 | `hosts/macos` | Swift shell, build script and load test for the `.saver`. |
@@ -55,7 +55,7 @@ Anything not chosen is random:
 
 | Option | Values |
 |---|---|
-| `--style` | `walls`, `lines`, `pipes`, `neon`, `caves` |
+| `--style` | `walls`, `lines`, `pipes`, `neon`, `caves`, `hedge` (takes only `--seed`) |
 | `--palette` | A name from `palette.rs`, or `generated` |
 | `--cell` | Cell size in screen pixels |
 | `--build` | `animated`, `instant` |
@@ -69,7 +69,25 @@ The window prints each maze's recipe; give the same values to see it again.
 Other options: `--novsync`, `--seconds N`, and for `--shot`: `--size WxH`,
 `--scale S` (pixels per point), `--phase NAME` (`start`, `build`, `pause`,
 `clear`, `approach`, `solve`, `return`, `trace` or `hold`; `solve` unless given) and `--at F` (how far
-through that phase, 0 to 1).
+through that phase, 0 to 1). `--assume-slow` draws what a slow machine would
+(half size, for hedges and moving 3D pipes).
+
+### The hedge maze
+
+Picked at random 1 round in 10, if nothing else is chosen. They need much memory, so
+only one show in a process has them at a time (`Turn` in `show.rs`).
+
+`Grown` in `mazie-core` makes a maze to suit a walk: the answer first, then the
+wrong turns to be taken, then the rest. `tour.rs` turns that into a round (overhead,
+swoop, walk, back out or lift over the hedges, rise) and refuses mazes that are too
+twisty; about 1 in 8 pass. The overhead view fits any shape of screen, turned a
+quarter on a tall one, and each round fades in from black and out again. `plants.rs`
+sets out the hedges and flowers, away from the render thread, and `garden.rs` draws
+them.
+
+A machine that cannot keep up goes down these steps, one at a time and never back
+(`HedgePace` in `slow.rs`): three-quarter size, half size, a steady 30 pictures a
+second, and then no more hedges. The number of leaves is never cut, as it shows.
 
 If `cargo` is not found, use `~/.cargo/bin/cargo`.
 

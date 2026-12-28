@@ -13,8 +13,8 @@ const SHORTEST_SECONDS: f64 = 1.0;
 pub struct At {
     pub seed: u64,
     pub phase: &'static str,
-    /// Drawn smaller, the machine being slow.
-    pub small: bool,
+    /// What is being done for a slow machine, as `Show::eased` says.
+    pub eased: &'static str,
 }
 
 #[derive(Default)]
@@ -66,7 +66,7 @@ impl Report {
                 self.lines.push_back(format!(
                     "{}{}: {:.0} s, {average:.1} frames/s, slowest second {:.1}, longest gap {:.0} ms, {} not shown",
                     at.phase,
-                    if at.small { " at half size" } else { "" },
+                    at.eased,
                     self.time,
                     self.slowest.unwrap_or(average),
                     self.longest * 1000.0,
@@ -91,7 +91,7 @@ mod tests {
     #[test]
     fn reports_each_maze_and_phase() {
         let mut report = Report::default();
-        let at = |seed, phase| At { seed, phase, small: false };
+        let at = |seed, phase| At { seed, phase, eased: "" };
         for _ in 0..120 {
             report.frame(at(1, "solve"), 1.0 / 60.0, true, || "maze one".into());
         }

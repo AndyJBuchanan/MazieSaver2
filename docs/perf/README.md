@@ -20,6 +20,21 @@ same rounds run from source with `mazie-app --timings`.
 `mazie-app --check-keep` compares redrawing only what changes with redrawing
 everything.
 
+## Hedge mazes: estimated
+
+Measured only on the M5 (full screen, mains power): a steady 60 frames a second. Off
+screen a frame takes 2.2 ms walking, and 5.5 ms (at most 7.9) in the swoop from above,
+the slowest part. The rest is scaled from how each machine did with followed 3D pipes,
+on its own screen, against the M5. Pipes are drawn in quite another way, so these are
+rough.
+
+| Machine | Pipes against M5 | Swoop, full size | Expect |
+|---|---|---|---|
+| M1 Max, 3456x2168 | 1.7 times as long | 9 to 13 ms | Full size at 60 a second, not always at 120 |
+| M2 Max, 5120x2880 | 2.4 | 13 to 19 ms | Perhaps three-quarter size |
+| M2 Air, 2940x1846 | 3.8 | 21 to 30 ms | Three-quarter or half size |
+| Intel iMac, 5120x2880 | 11.5 | 63 to 91 ms | Half size at 30 a second, or no hedges |
+
 ## Trial results (Apple M5, Metal)
 
 - Round 1, off-screen at 3840x2160, all five tile types and mazes up to 3840x2160 cells:

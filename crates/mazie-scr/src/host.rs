@@ -228,7 +228,7 @@ impl Pane {
         self.last = now;
         let shown = self.draw(seconds);
         let recipe = *self.show.recipe();
-        let at = At { seed: recipe.seed, phase: self.show.phase().name(), small: self.show.small() };
+        let at = At { seed: recipe.seed, phase: self.show.phase().name(), eased: self.show.eased() };
         let ((width, height), size) = (self.show.size(), (self.config.width, self.config.height));
         self.report.frame(at, seconds, shown, || {
             format!("screen {}x{}, maze {width}x{height}, {}", size.0, size.1, recipe.describe())

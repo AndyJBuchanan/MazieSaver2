@@ -90,6 +90,7 @@ impl Case {
             view: Some(self.view),
             layout: Some(Layout::Web),
             dimension: Some(self.dimension),
+            no_hedges: true,
         }
     }
 

@@ -36,6 +36,10 @@ const SOLID_SHARE: f32 = 0.6;
 /// only followed when asked for.
 const FOLLOW_SCREEN: u32 = 1000;
 
+/// The chance of a hedge maze after any other round, there being none straight after
+/// one: 1 round in 10. Like followed mazes, not on small screens.
+const HEDGE_CHANCE: f32 = 1.0 / 9.0;
+
 const BUILD_CELLS_PER_SECOND: f64 = 4000.0;
 const SHORTEST_BUILD: f64 = 4.0;
 const LONGEST_BUILD: f64 = 20.0;
@@ -52,10 +56,16 @@ pub enum Style {
     Pipes,
     Neon,
     Caves,
+    /// A garden maze walked through at eye level. It has no other choices, so is
+    /// not picked at random if any are given.
+    Hedge,
 }
 
 impl Style {
-    pub const ALL: [Style; 5] = [Style::Walls, Style::Lines, Style::Pipes, Style::Neon, Style::Caves];
+    pub const ALL: [Style; 6] =
+        [Style::Walls, Style::Lines, Style::Pipes, Style::Neon, Style::Caves, Style::Hedge];
+    /// The rest, all drawn by `MazeView` and picked equally often.
+    pub const MAZES: [Style; 5] = [Style::Walls, Style::Lines, Style::Pipes, Style::Neon, Style::Caves];
 
     pub fn name(self) -> &'static str {
         match self {
@@ -64,6 +74,7 @@ impl Style {
             Style::Pipes => "pipes",
             Style::Neon => "neon",
             Style::Caves => "caves",
+            Style::Hedge => "hedge",
         }
     }
 
@@ -79,7 +90,7 @@ impl Style {
     /// Smallest cell, in screen pixels, at which the detail still shows.
     fn min_pixels(self) -> f32 {
         match self {
-            Style::Walls | Style::Lines => 4.0,
+            Style::Walls | Style::Lines | Style::Hedge => 4.0,
             Style::Neon | Style::Caves => 10.0,
             Style::Pipes => 24.0,
         }
@@ -174,6 +185,8 @@ pub struct Choices {
     /// style defaults to walls, and the view to followed, or whole if the answer
     /// is only shown.
     pub dimension: Option<Dimension>,
+    /// Leave hedge mazes out of the random mix.
+    pub no_hedges: bool,
 }
 
 /// Everything about one maze. The seed also gives the maze itself.
@@ -194,6 +207,9 @@ pub struct Recipe {
     pub dimension: Dimension,
     /// One bit per hand-picked palette shown since the last full round.
     used_palettes: u32,
+    /// What the next maze should differ from: this one, or for a hedge maze the one
+    /// before, so that the rest follow on as if it had not been there.
+    after: Option<(Style, View, &'static str)>,
 }
 
 impl Recipe {
@@ -214,11 +230,40 @@ impl Recipe {
             },
             _ => choices,
         };
+        // Given its own chance, apart from the other styles.
+        let any = choices.style.is_none()
+            && choices.cell.is_none()
+            && choices.palette.is_none()
+            && choices.animate_build.is_none()
+            && choices.solve.is_none()
+            && choices.view.is_none()
+            && choices.layout.is_none()
+            && choices.dimension.is_none();
+        let hedge = any
+            && !choices.no_hedges
+            && screen.width.max(screen.height) >= FOLLOW_SCREEN
+            && previous.is_none_or(|p| p.style != Style::Hedge)
+            && stream(11).unit() < HEDGE_CHANCE;
+        let choices = if hedge { Choices { style: Some(Style::Hedge), ..choices } } else { choices };
+        let after = previous.and_then(|p| p.after);
+        // The hedge maze looks and plays one way.
+        let choices = match choices.style {
+            Some(Style::Hedge) => Choices {
+                style: choices.style,
+                animate_build: Some(false),
+                solve: Some(Solve::Every),
+                view: Some(View::Follow),
+                layout: Some(Layout::Current),
+                dimension: Some(Dimension::Solid),
+                ..Default::default()
+            },
+            _ => choices,
+        };
 
         let mut rng = stream(1);
         let style = choices.style.unwrap_or_else(|| loop {
-            let style = Style::ALL[rng.below(Style::ALL.len())];
-            if previous.is_none_or(|p| p.style != style) {
+            let style = Style::MAZES[rng.below(Style::MAZES.len())];
+            if after.is_none_or(|a| a.0 != style) {
                 break style;
             }
         });
@@ -233,7 +278,7 @@ impl Recipe {
             None if generate => palette::generated(&mut generator),
             None => {
                 let used = previous.map_or(0, |p| p.used_palettes);
-                let last = previous.map(|p| p.palette.name);
+                let last = after.map(|a| a.2);
                 let mut fresh: Vec<&Palette> = PALETTES
                     .iter()
                     .enumerate()
@@ -249,7 +294,9 @@ impl Recipe {
         };
 
         let mut used_palettes = previous.map_or(0, |p| p.used_palettes);
-        if let Some(i) = PALETTES.iter().position(|p| p.name == palette.name) {
+        // A hedge maze does not show its palette.
+        let shown = PALETTES.iter().position(|p| p.name == palette.name && style != Style::Hedge);
+        if let Some(i) = shown {
             if used_palettes.count_ones() as usize == PALETTES.len() {
                 used_palettes = 0;
             }
@@ -274,7 +321,7 @@ impl Recipe {
         let view = choices.view.unwrap_or_else(|| {
             let free = choices.cell.is_none()
                 && screen.width.max(screen.height) >= FOLLOW_SCREEN
-                && previous.is_none_or(|p| p.view != View::Follow);
+                && after.is_none_or(|a| a.1 != View::Follow);
             let chance = match solve {
                 Solve::Every => FOLLOW_EVERY,
                 Solve::Route => FOLLOW_ROUTE,
@@ -322,6 +369,7 @@ impl Recipe {
                 .unwrap_or_else(|| Layout::ALL[stream(7).below(Layout::ALL.len())]),
             dimension,
             used_palettes,
+            after: if style == Style::Hedge { after } else { Some((style, view, palette.name)) },
         }
     }
 
@@ -331,6 +379,9 @@ impl Recipe {
     }
 
     pub fn describe(&self) -> String {
+        if self.style == Style::Hedge {
+            return format!("seed {} style hedge", self.seed);
+        }
         format!(
             "seed {} style {} cell {} palette {} build {} solve {} view {} layout {} dimension {}",
             self.seed,
@@ -375,6 +426,17 @@ mod tests {
     use super::*;
 
     const SCREEN: Screen = Screen { width: 2940, height: 1912, scale: 2.0 };
+    const NO_HEDGES: Choices = Choices {
+        style: None,
+        cell: None,
+        palette: None,
+        animate_build: None,
+        solve: None,
+        view: None,
+        layout: None,
+        dimension: None,
+        no_hedges: true,
+    };
 
     #[test]
     fn picks_stay_in_range_and_do_not_repeat() {
@@ -385,7 +447,7 @@ mod tests {
         let mut built = 0;
         let mut followed = [0; 3];
         for seed in 0..5000 {
-            let r = Recipe::pick(seed, SCREEN, Choices::default(), previous.as_ref());
+            let r = Recipe::pick(seed, SCREEN, NO_HEDGES, previous.as_ref());
             if r.view == View::Whole {
                 let range = if r.style == Style::Pipes { 24..=56 } else { 6..=28 };
                 assert!(range.contains(&r.cell), "{r:?}");
@@ -425,7 +487,7 @@ mod tests {
         let mut previous: Option<Recipe> = None;
         let mut shown = Vec::new();
         for seed in 0..2000 {
-            let r = Recipe::pick(seed, SCREEN, Choices::default(), previous.as_ref());
+            let r = Recipe::pick(seed, SCREEN, NO_HEDGES, previous.as_ref());
             if r.palette.name != "generated" {
                 shown.push(r.palette.name);
             }
@@ -437,6 +499,44 @@ mod tests {
             names.dedup();
             assert_eq!(names.len(), PALETTES.len(), "{round:?}");
         }
+    }
+
+    #[test]
+    fn hedges_are_one_round_in_ten_and_change_nothing_else() {
+        let (mut with, mut without): (Option<Recipe>, Option<Recipe>) = (None, None);
+        let mut hedges = 0;
+        for seed in 0..20_000 {
+            let r = Recipe::pick(seed, SCREEN, Choices::default(), with.as_ref());
+            if r.style == Style::Hedge {
+                hedges += 1;
+                assert!(with.is_none_or(|p| p.style != Style::Hedge), "twice running at {seed}");
+            } else {
+                let plain = Recipe::pick(seed, SCREEN, NO_HEDGES, without.as_ref());
+                assert_eq!((r.describe(), r.palette), (plain.describe(), plain.palette));
+                without = Some(plain);
+            }
+            with = Some(r);
+        }
+        assert!((1850..2150).contains(&hedges), "{hedges}");
+    }
+
+    #[test]
+    fn hedges_stay_away_when_told_or_when_something_else_is_asked_for() {
+        let mut previous = None;
+        for seed in 0..3000 {
+            let small = Screen { width: 300, height: 190, scale: 2.0 };
+            assert_ne!(Recipe::pick(seed, small, Choices::default(), None).style, Style::Hedge);
+            let palette = Choices { palette: Some(1), ..Default::default() };
+            assert_ne!(Recipe::pick(seed, SCREEN, palette, None).style, Style::Hedge);
+            let r = Recipe::pick(seed, SCREEN, NO_HEDGES, previous.as_ref());
+            assert_ne!(r.style, Style::Hedge);
+            previous = Some(r);
+        }
+        let hedge = Choices { style: Some(Style::Hedge), ..Default::default() };
+        let r = Recipe::pick(7, SCREEN, hedge, previous.as_ref());
+        assert_eq!((r.style, r.view, r.dimension), (Style::Hedge, View::Follow, Dimension::Solid));
+        assert_eq!(r.used_palettes, previous.unwrap().used_palettes);
+        assert_eq!(r.describe(), "seed 7 style hedge");
     }
 
     #[test]
@@ -464,7 +564,7 @@ mod tests {
     fn small_previews_still_get_enough_cells() {
         let screen = Screen { width: 300, height: 190, scale: 4.0 / 3.0 };
         for seed in 0..500 {
-            let r = Recipe::pick(seed, screen, Choices::default(), None);
+            let r = Recipe::pick(seed, screen, NO_HEDGES, None);
             assert_eq!(r.view, View::Whole);
             let (w, h) = r.maze_size(screen);
             assert!(w >= 16 && h >= 15, "{r:?}");
@@ -482,6 +582,7 @@ mod tests {
             view: None,
             layout: Some(Layout::Web),
             dimension: None,
+            no_hedges: false,
         };
         let r = Recipe::pick(1, SCREEN, choices, None);
         assert_eq!((r.style, r.cell, r.palette, r.solve), (Style::Pipes, 40, PALETTES[2], Solve::Shown));
@@ -497,7 +598,7 @@ mod tests {
     fn any_pick_can_be_replayed_by_forcing_its_choices() {
         let mut previous = None;
         for seed in 0..500 {
-            let r = Recipe::pick(seed, SCREEN, Choices::default(), previous.as_ref());
+            let r = Recipe::pick(seed, SCREEN, NO_HEDGES, previous.as_ref());
             let palette = PALETTES.iter().position(|p| p.name == r.palette.name);
             let choices = Choices {
                 style: Some(r.style),
@@ -508,6 +609,7 @@ mod tests {
                 view: Some(r.view),
                 layout: Some(r.layout),
                 dimension: Some(r.dimension),
+                no_hedges: false,
             };
             let again = Recipe::pick(seed, SCREEN, choices, None);
             assert_eq!(again.describe(), r.describe());
@@ -572,7 +674,7 @@ mod tests {
         let mut previous = None;
         let mut followed_others = [0; 2];
         for seed in 0..5000 {
-            let r = Recipe::pick(seed, SCREEN, Choices::default(), previous.as_ref());
+            let r = Recipe::pick(seed, SCREEN, NO_HEDGES, previous.as_ref());
             if r.style == Style::Pipes {
                 assert_eq!(r.dimension, Dimension::Solid, "{r:?}");
             } else if r.view == View::Whole {
@@ -598,7 +700,7 @@ mod tests {
         let mut solid = [false; 5];
         let mut previous = None;
         for seed in 0..5000 {
-            let r = Recipe::pick(seed, SCREEN, Choices::default(), previous.as_ref());
+            let r = Recipe::pick(seed, SCREEN, NO_HEDGES, previous.as_ref());
             solid[r.style as usize] |= r.dimension == Dimension::Solid;
             previous = Some(r);
         }

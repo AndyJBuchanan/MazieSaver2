@@ -14,7 +14,18 @@ It holds Apple silicon and Intel code (macOS 13 or later), the latter needing
 
 How well it keeps up goes to the system log (see below), a line for each maze and
 phase. `MAZIE_FEATURES=tour hosts/macos/build.sh` makes a test build whose first
-rounds on a full screen are pipes: whole, followed, then whole again.
+rounds on a full screen are pipes: whole, followed, then whole again;
+`MAZIE_FEATURES=hedge` makes one whose first round is a hedge maze.
+
+A hedge round needs far more memory than the rest, most of it the graphics chip's
+store of triangles, which it keeps for as long as the device lasts. So the saver makes
+a new device when a hedge round ends. To measure this, show the window: a hidden one
+is not held to the screen's rate and uses much more. macOS may run two copies in one
+process for a single screen, so only one copy at a time has hedges.
+
+Before replacing a saver by hand, look in both `~/Library/Screen Savers` and
+`/Library/Screen Savers` (where the installer puts it): with one in each, macOS has
+been seen to run the second. Removing the chosen one resets the choice to Apple's.
 
 A copy of the `.saver` copied to another Mac, not installed from the package, is
 checked by Gatekeeper at first: remove the download mark with

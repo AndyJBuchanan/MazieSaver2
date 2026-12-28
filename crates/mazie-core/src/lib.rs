@@ -7,8 +7,10 @@
 //! The web version's layout leaves out the short links, so the whole maze grows
 //! from the entrance.
 
+mod grown;
 mod rng;
 mod stepped;
+pub use grown::Grown;
 pub use rng::Rng;
 pub use stepped::{Build, Builder};
 

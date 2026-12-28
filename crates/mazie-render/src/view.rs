@@ -149,7 +149,7 @@ struct First {
 
 /// Draw with one pipeline: the whole screen, or only `patches` of it, leaving
 /// the rest as it is.
-fn pass(
+pub(crate) fn pass(
     encoder: &mut wgpu::CommandEncoder,
     target: &wgpu::TextureView,
     pipeline: &wgpu::RenderPipeline,
@@ -203,14 +203,14 @@ fn drawable(device: &wgpu::Device, size: (u32, u32), format: wgpu::TextureFormat
 }
 
 /// What puts a kept picture on the screen.
-struct Copier {
-    pipeline: wgpu::RenderPipeline,
+pub(crate) struct Copier {
+    pub pipeline: wgpu::RenderPipeline,
     layout: wgpu::BindGroupLayout,
     sampler: wgpu::Sampler,
 }
 
 impl Copier {
-    fn new(device: &wgpu::Device, format: wgpu::TextureFormat) -> Copier {
+    pub fn new(device: &wgpu::Device, format: wgpu::TextureFormat) -> Copier {
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("copy"),
             source: wgpu::ShaderSource::Wgsl(include_str!("copy.wgsl").into()),
@@ -270,13 +270,27 @@ impl Copier {
         });
         Copier { pipeline, layout, sampler }
     }
+
+    /// An empty picture of this size, to draw into and then copy.
+    pub fn picture(&self, device: &wgpu::Device, size: (u32, u32), format: wgpu::TextureFormat) -> Picture {
+        let view = drawable(device, size, format);
+        let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("copy"),
+            layout: &self.layout,
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&view) },
+                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&self.sampler) },
+            ],
+        });
+        Picture { size, view, bind_group, valid: false }
+    }
 }
 
 /// The maze as last drawn.
-struct Picture {
-    size: (u32, u32),
-    view: wgpu::TextureView,
-    bind_group: wgpu::BindGroup,
+pub(crate) struct Picture {
+    pub size: (u32, u32),
+    pub view: wgpu::TextureView,
+    pub bind_group: wgpu::BindGroup,
     /// Whether it shows what `statics` and `head` say.
     valid: bool,
 }
@@ -291,7 +305,7 @@ pub struct MazeView {
     pipelines: Pipelines,
     flat: wgpu::RenderPipeline,
     /// 3D, by tile type.
-    solid: [Option<Solid>; Style::ALL.len()],
+    solid: [Option<Solid>; Style::MAZES.len()],
     first_layout: wgpu::BindGroupLayout,
     /// Present while a type drawn in two passes is shown.
     first: Option<First>,
@@ -577,16 +591,7 @@ impl MazeView {
         }
         let format = self.pipelines.format;
         let copier = self.copier.get_or_insert_with(|| Copier::new(&self.device, format));
-        let view = drawable(&self.device, size, format);
-        let bind_group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("copy"),
-            layout: &copier.layout,
-            entries: &[
-                wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&view) },
-                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&copier.sampler) },
-            ],
-        });
-        self.picture = Some(Picture { size, view, bind_group, valid: false });
+        self.picture = Some(copier.picture(&self.device, size, format));
         false
     }
 
@@ -687,7 +692,7 @@ mod tests {
     /// A style's number picks its code in the shader.
     #[test]
     fn style_numbers_match_the_shader() {
-        for style in Style::ALL {
+        for style in Style::MAZES {
             let line = format!("const {}: u32 = {}u;", style.name().to_uppercase(), style as u32);
             assert!(SHADER.contains(&line), "no {line}");
         }
@@ -703,7 +708,7 @@ mod tests {
             .validate(&module)
             .unwrap_or_else(|e| panic!("{}", e.emit_to_string(SHADER)));
         // The STYLE override is filled in when a pipeline is made, once for each style.
-        for style in Style::ALL {
+        for style in Style::MAZES {
             let mut constants = Default::default();
             naga::back::PipelineConstants::insert(&mut constants, "STYLE".to_string(), style as u32 as f64);
             let (module, info) = naga::back::pipeline_constants::process_overrides(&module, &info, None, &constants)

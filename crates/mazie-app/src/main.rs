@@ -10,14 +10,15 @@
 //! mazie-app --shot FILE.png [choices] [--size WxH] [--scale S] [--phase NAME]
 //!           [--at FRACTION]
 //!
-//! Choices, otherwise random: --style walls|lines|pipes|neon|caves,
+//! Choices, otherwise random: --style walls|lines|pipes|neon|caves|hedge (hedge
+//! takes none of the other choices, and is only picked at random if none is given),
 //! --palette NAME|generated, --cell PIXELS, --build animated|instant,
 //! --solve every|route|shown, --view whole|follow, --layout current|web.
 //! --dimension 2d|3d (unless given, 3d for pipes and 2d for the rest; giving
 //! 3d means walls unless a style is given, followed unless the view is whole or
 //! the solve shown).
 //! --seed N picks the first maze.
-//! --assume-slow draws moving 3D pipes at half size, as on a slow machine.
+//! --assume-slow draws moving 3D pipes, and hedges, at half size, as on a slow machine.
 //! --phase start|build|pause|clear|approach|solve|return|trace|hold is where --at
 //! applies (solve unless given).
 
@@ -210,6 +211,12 @@ fn choices<'a>(value: &impl Fn(&str) -> Option<&'a String>) -> Result<Choices, S
             Style::ALL.into_iter().find(|s| s.name() == v).ok_or(format!("unknown style {v}"))
         })
         .transpose()?;
+    if style == Some(Style::Hedge) {
+        const OTHERS: [&str; 7] = ["--palette", "--cell", "--build", "--solve", "--view", "--layout", "--dimension"];
+        if let Some(other) = OTHERS.into_iter().find(|o| value(o).is_some()) {
+            return Err(format!("--style hedge does not take {other}"));
+        }
+    }
     let palette = value("--palette")
         .map(|v| match PALETTES.iter().position(|p| p.name == v) {
             Some(i) => Ok(i),
@@ -249,7 +256,7 @@ fn choices<'a>(value: &impl Fn(&str) -> Option<&'a String>) -> Result<Choices, S
                 .ok_or(format!("unknown dimension {v}"))
         })
         .transpose()?;
-    Ok(Choices { style, cell, palette, animate_build, solve, view, layout, dimension })
+    Ok(Choices { style, cell, palette, animate_build, solve, view, layout, dimension, no_hedges: false })
 }
 
 /// Time and describe each layout, averaged over a few seeds.
