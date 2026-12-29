@@ -19,13 +19,12 @@ Priorities: **macOS first, Windows second**, Raspberry Pi (4 and 5) a distant
 third. Skip Pi work for now, but do not make choices that rule it out; ask if
 unsure.
 
-## Status (28 December 2026)
+## Status (29 December 2026)
 
-Version 0.3.0, not yet released, adds settings. Version 0.2.0 added the hedge maze to
-0.1.0, the first release. The macOS screensaver and installer package, and
+Version 0.3.0 adds settings. Version 0.2.0 added the hedge maze to 0.1.0, the first
+release. The macOS screensaver and installer package, and
 the Windows screensaver and installer, work. Raspberry Pi has not been built.
-The Windows settings have not been seen on Windows yet. Known problems and unverified points are in
-the [backlog](backlog.md), measurements in [perf](perf/README.md).
+Known problems and unverified points are in the [backlog](backlog.md), measurements in [perf](perf/README.md).
 
 ## Layout
 
