@@ -127,6 +127,55 @@ jobs:
           if ((Get-ItemProperty $desktop)."SCRNSAVE.EXE") { throw "the screen saver is still chosen after uninstalling" }
           Write-Host "installed and uninstalled"
 
+      - name: Upgrade while the old one is running
+        shell: pwsh
+        run: |
+          # Screen Saver Settings runs the saver for its little picture, and may be left
+          # open. So: install 0.2.0, run it as that does, and install this one over it.
+          $saver = "$env:SystemRoot\System32\MazieSaver2.scr"
+          $quiet = "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"
+          $old = "$env:RUNNER_TEMP\old-setup.exe"
+          Invoke-WebRequest "https://github.com/AndyJBuchanan/MazieSaver2/releases/download/v0.2.0/MazieSaver2-0.2.0-Windows-x64-Setup.exe" -OutFile $old
+          if ((Get-FileHash $old).Hash -ne "ce0626666fdd6fb6b5cf25a81f4812191a90e62729617c0e0fd731d8b58ef361") { throw "that is not the 0.2.0 installer" }
+          $run = Start-Process $old -ArgumentList $quiet -Wait -PassThru
+          if ($run.ExitCode -ne 0) { throw "the 0.2.0 setup ended with $($run.ExitCode)" }
+          Write-Host "installed $((Get-Item $saver).VersionInfo.FileVersion)"
+
+          # A window for it to draw in, in a process of its own so that it answers messages.
+          $handleFile = "$env:RUNNER_TEMP\handle.txt"
+          $window = {
+            Add-Type -AssemblyName System.Windows.Forms
+            $form = New-Object System.Windows.Forms.Form
+            $form.ClientSize = New-Object System.Drawing.Size 304, 224
+            $form.Add_Shown({ Set-Content "$env:RUNNER_TEMP\handle.txt" $form.Handle.ToInt64() })
+            [System.Windows.Forms.Application]::Run($form)
+          }
+          $code = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($window.ToString()))
+          $settings = Start-Process pwsh -ArgumentList "-NoProfile", "-STA", "-EncodedCommand", $code -PassThru
+          foreach ($i in 1..60) { if (Test-Path $handleFile) { break }; Start-Sleep -Milliseconds 500 }
+          $handle = (Get-Content $handleFile).Trim()
+
+          # Not through the shell, which adds arguments of its own to a .scr.
+          $start = New-Object System.Diagnostics.ProcessStartInfo $saver, "/p $handle"
+          $start.UseShellExecute = $false
+          $preview = [System.Diagnostics.Process]::Start($start)
+          Start-Sleep -Seconds 5
+          if ($preview.HasExited) {
+            Get-Content "$env:LOCALAPPDATA\MazieSaver2\saver.log" -Tail 20
+            throw "the old preview did not keep running, so this would test nothing"
+          }
+          Write-Host "0.2.0 is running in the preview"
+
+          $setup = "out\MazieSaver2-$env:MAZIE_VERSION-Windows-x64-Setup.exe"
+          $run = Start-Process $setup -ArgumentList ($quiet + "/LOG=upgrade.log") -Wait -PassThru
+          Get-Content upgrade.log | Select-String "RestartManager|in use|MazieSaver2.scr|DeleteFile|retry|close|Installation process" | ForEach-Object { Write-Host $_ }
+          $now = (Get-Item $saver).VersionInfo.FileVersion
+          Stop-Process -Id $settings.Id -ErrorAction SilentlyContinue
+          Stop-Process -Id $preview.Id -ErrorAction SilentlyContinue
+          if ($run.ExitCode -ne 0) { throw "setup ended with $($run.ExitCode), leaving $now" }
+          if ($now -ne "$env:MAZIE_VERSION.$env:MAZIE_BUILD") { throw "the saver is still $now" }
+          Write-Host "upgraded to $now while the old one was running"
+
       - name: Checksums
         shell: bash
         run: cd out && sha256sum *.exe *.scr | tee SHA256SUMS.txt
