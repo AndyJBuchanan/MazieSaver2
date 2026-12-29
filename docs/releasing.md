@@ -4,7 +4,7 @@
 
 One version, `MAJOR.MINOR.PATCH`, covers every platform. It is set in one place,
 `[workspace.package] version` in the root `Cargo.toml`; everything else reads it.
-The current version is 0.2.0.
+The current version is 0.3.0.
 
 Alongside it goes a **build number**, the number of commits in the history
 (`git rev-list --count HEAD`), so that two builds of the same version can be told
@@ -15,11 +15,11 @@ number.
 
 | Where | What shows |
 |---|---|
-| macOS package | `MazieSaver2-0.2.0-macOS.pkg`; the installer's title |
+| macOS package | `MazieSaver2-0.3.0-macOS.pkg`; the installer's title |
 | macOS `.saver` | Finder's Get Info (version and build); each start-up line in the system log |
-| Windows installer | `MazieSaver2-0.2.0-Windows-x64-Setup.exe`; the wizard; Installed apps |
-| Windows `.scr` and `mazie-app.exe` | Properties, Details (`0.2.0.<build>`) |
-| Windows `.scr` | The settings message; `saver.log` |
+| Windows installer | `MazieSaver2-0.3.0-Windows-x64-Setup.exe`; the wizard; Installed apps |
+| Windows `.scr` and `mazie-app.exe` | Properties, Details (`0.3.0.<build>`) |
+| Windows `.scr` | The title of the settings; `saver.log` |
 
 The screen saver itself is always named `MazieSaver2`, without a version, so that
 an upgrade replaces it and it stays selected.

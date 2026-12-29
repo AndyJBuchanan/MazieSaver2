@@ -319,7 +319,7 @@ mod tests {
 
     #[test]
     fn a_round_goes_through_its_phases_in_order() {
-        let (_, tour) = good_maze(1);
+        let (_, tour) = good_maze(1, None);
         let mut phases = Vec::new();
         for i in 0..(tour.seconds() / STEP) as usize {
             let phase = tour.phase(i as f64 * STEP);
@@ -338,7 +338,7 @@ mod tests {
     #[test]
     fn the_view_never_jumps_nor_goes_through_a_hedge() {
         for (seed, shape) in (0..12).zip([1.6, 0.56, 1.0, 0.3, 3.6, 0.99].into_iter().cycle()) {
-            let (maze, tour) = good_maze(seed);
+            let (maze, tour) = good_maze(seed, None);
             let hedges = Hedges::new(&maze);
             let mut last = tour.camera(0.0, shape);
             for i in 1..(tour.seconds() / STEP) as usize {
@@ -358,7 +358,7 @@ mod tests {
 
     #[test]
     fn the_whole_maze_is_in_view_overhead_on_any_screen() {
-        let (_, tour) = good_maze(1);
+        let (_, tour) = good_maze(1, None);
         let [w, h] = tour.maze;
         for i in 0..=400 {
             let shape = 0.25 * 16f64.powf(i as f64 / 400.0);
@@ -387,7 +387,7 @@ mod tests {
 
     #[test]
     fn rounds_fade_in_and_out() {
-        let (_, tour) = good_maze(1);
+        let (_, tour) = good_maze(1, None);
         let end = tour.seconds();
         assert_eq!([0.0, end].map(|t| tour.light(t)), [0.0, 0.0]);
         // Fully lit for all of the movement, and most of the time overhead.
@@ -398,7 +398,7 @@ mod tests {
     #[test]
     fn wrong_turns_are_few_and_mostly_backed_out_of() {
         for seed in 0..40 {
-            let (_, tour) = good_maze(seed);
+            let (_, tour) = good_maze(seed, None);
             assert_eq!(tour.fault(), None);
             assert!(tour.lifts.len() <= 1 && !tour.backs.is_empty(), "seed {seed}");
         }
@@ -407,13 +407,13 @@ mod tests {
     /// The app numbers its rounds one after another.
     #[test]
     fn seeds_next_to_each_other_give_different_mazes() {
-        let mazes: Vec<Vec<u8>> = (0..20).map(|seed| good_maze(seed).0.cells).collect();
+        let mazes: Vec<Vec<u8>> = (0..20).map(|seed| good_maze(seed, None).0.cells).collect();
         assert!(mazes.windows(2).all(|m| m[0] != m[1]));
     }
 
     #[test]
     fn petals_fall_on_the_answer_and_stay() {
-        let (maze, tour) = good_maze(3);
+        let (maze, tour) = good_maze(3, None);
         let end = tour.seconds();
         let stay = tour.trail.iter().filter(|p| p.2 > end).count();
         assert!(stay > 1000 && stay < tour.trail.len());

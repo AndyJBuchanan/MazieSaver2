@@ -18,13 +18,16 @@
 //! 3d means walls unless a style is given, followed unless the view is whole or
 //! the solve shown).
 //! --seed N picks the first maze.
-//! --assume-slow draws moving 3D pipes, and hedges, at half size, as on a slow machine.
+//! --settings TEXT picks as the saver would with those settings, such as
+//! "walls=3d+follow+often speed=2" (see settings.rs).
+//! --assume-slow draws 3D mazes (pipes only while moving) and hedges at half size, as
+//! on a slow machine.
 //! --phase start|build|pause|clear|approach|solve|return|trace|hold is where --at
 //! applies (solve unless given).
 
 use mazie_core::{Builder, Event, Maze};
 use mazie_render::{
-    Choices, Dimension, Layout, PALETTES, Phase, Screen, Show, Solve, Style, View, request_device,
+    Choices, Dimension, Layout, PALETTES, Phase, Screen, Settings, Show, Solve, Style, View, request_device,
     surface_config, wgpu,
 };
 use std::sync::Arc;
@@ -256,7 +259,11 @@ fn choices<'a>(value: &impl Fn(&str) -> Option<&'a String>) -> Result<Choices, S
                 .ok_or(format!("unknown dimension {v}"))
         })
         .transpose()?;
-    Ok(Choices { style, cell, palette, animate_build, solve, view, layout, dimension, no_hedges: false })
+    let settings = value("--settings").map(|v| Settings::parse(v)).unwrap_or_default();
+    if let Some(fault) = settings.fault() {
+        return Err(fault);
+    }
+    Ok(Choices { style, cell, palette, animate_build, solve, view, layout, dimension, settings, ..Default::default() })
 }
 
 /// Time and describe each layout, averaged over a few seeds.
@@ -325,9 +332,10 @@ fn main() -> Result<(), String> {
             out: value("--out").map(Into::into),
         });
     }
+    let choices = choices(&value)?;
     let options = Options {
-        choices: choices(&value)?,
-        seed: value("--seed").and_then(|v| v.parse().ok()),
+        choices,
+        seed: value("--seed").and_then(|v| v.parse().ok()).or(choices.settings.seed),
         fullscreen: flag("--fullscreen"),
         vsync: !flag("--novsync"),
         seconds: value("--seconds").and_then(|v| v.parse().ok()),

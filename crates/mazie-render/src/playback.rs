@@ -235,6 +235,9 @@ pub(crate) struct Playback {
     track: Option<Track>,
     /// The pace of a followed search; other solves run evenly.
     timetable: Option<Timetable>,
+    /// Times the usual speed with the whole maze in view, and in the solve.
+    speed: f64,
+    solve_speed: f64,
     /// Present until the build has been shown.
     builder: Option<Builder>,
     phase: Phase,
@@ -266,8 +269,11 @@ impl Playback {
                 _ => events[route..].iter().rev().map(centre).collect(),
             })
         });
-        let timetable = (recipe.view == View::Follow && recipe.solve == Solve::Every)
-            .then(|| Timetable::new(&events[..route]));
+        let followed = recipe.view == View::Follow;
+        let speed = recipe.pace.whole();
+        let solve_speed = if followed { recipe.pace.followed() } else { speed };
+        let timetable = (followed && recipe.solve == Solve::Every)
+            .then(|| Timetable::new(&events[..route], solve_speed));
         let mut playback = Playback {
             recipe,
             cells,
@@ -275,11 +281,26 @@ impl Playback {
             route,
             track,
             timetable,
+            speed,
+            solve_speed,
             builder,
             phase: first,
             time: 0.0,
             done: 0,
         };
+        // Hurried if it would last too long.
+        if let Some(longest) = playback.recipe.pace.longest {
+            let (fixed, rest) = playback.seconds();
+            let hurry = (rest / (longest - fixed)).max(1.0);
+            if hurry > 1.0 {
+                playback.speed *= hurry;
+                playback.solve_speed *= hurry;
+                if playback.timetable.is_some() {
+                    playback.timetable =
+                        Some(Timetable::new(&playback.events[..route], playback.solve_speed));
+                }
+            }
+        }
         playback.enter(first);
         playback
     }
@@ -310,22 +331,46 @@ impl Playback {
         self.events.len() - self.route
     }
 
+    /// How long the round lasts in all: the parts that always take as long, and those
+    /// that go by the speed.
+    fn seconds(&self) -> (f64, f64) {
+        let (mut fixed, mut rest) = (0.0, 0.0);
+        for phase in Phase::ALL {
+            let here = match phase {
+                Phase::Start | Phase::Build | Phase::Pause | Phase::Clear => self.builder.is_some(),
+                Phase::Approach | Phase::Return => self.track.is_some(),
+                Phase::Solve => self.recipe.solve != Solve::Shown,
+                Phase::Trace => self.recipe.solve == Solve::Every,
+                Phase::Hold => true,
+            };
+            let goes_by_speed = matches!(phase, Phase::Build | Phase::Solve | Phase::Trace);
+            if here {
+                *(if goes_by_speed { &mut rest } else { &mut fixed }) += self.length_of(phase);
+            }
+        }
+        (fixed, rest)
+    }
+
     /// How long the current phase lasts.
     fn length(&self) -> f64 {
-        match self.phase {
+        self.length_of(self.phase)
+    }
+
+    fn length_of(&self, phase: Phase) -> f64 {
+        match phase {
             Phase::Start => START_SECONDS,
-            Phase::Build => build_seconds(self.cells.texels.len()),
+            Phase::Build => build_seconds(self.cells.texels.len()) / self.speed,
             Phase::Pause => PAUSE_SECONDS,
             Phase::Clear => CLEAR_SECONDS,
             Phase::Approach => APPROACH_SECONDS,
             Phase::Solve if self.recipe.solve == Solve::Route => {
-                route_seconds(self.route_cells(), self.recipe.view)
+                route_seconds(self.route_cells(), self.recipe.view) / self.solve_speed
             }
             Phase::Solve => match &self.timetable {
                 Some(timetable) => timetable.seconds(),
-                None => solve_seconds(self.route),
+                None => solve_seconds(self.route) / self.solve_speed,
             },
-            Phase::Trace => trace_seconds(self.route_cells()),
+            Phase::Trace => trace_seconds(self.route_cells()) / self.speed,
             Phase::Return => RETURN_SECONDS,
             Phase::Hold if self.recipe.solve == Solve::Shown => SHOWN_SECONDS,
             Phase::Hold => HOLD_SECONDS,
@@ -353,7 +398,7 @@ impl Playback {
         // behind its cell's place on the track.
         let seconds = match &self.timetable {
             Some(timetable) => timetable.seconds(),
-            None => route_seconds(self.route_cells(), self.recipe.view),
+            None => route_seconds(self.route_cells(), self.recipe.view) / self.solve_speed,
         };
         // How far along the track the head is, this long into the solve.
         let position_at = |time: f64| match &self.timetable {
@@ -916,6 +961,51 @@ mod tests {
                 assert_eq!(playback.cells.texels, solved(&maze));
             }
             assert_eq!((last.centre, last.cell_px, last.snap), (whole.centre, whole.cell_px, true));
+        }
+    }
+
+    /// Play a round to its end in seconds.
+    fn played(solve: Solve, view: View, settings: crate::Settings, seed: u64) -> f64 {
+        let choices = Choices {
+            animate_build: Some(true),
+            solve: Some(solve),
+            view: Some(view),
+            settings,
+            ..Default::default()
+        };
+        let screen = Screen { width: 2940, height: 1912, scale: 2.0 };
+        let recipe = Recipe::pick(seed, screen, choices, None);
+        let (width, height) = recipe.maze_size(screen);
+        let maze = Maze::generate_with(width, height, seed, recipe.layout);
+        let builder = Builder::new(width, height, seed, recipe.layout);
+        let mut playback = Playback::new(recipe, &maze, maze.solve_depth_first(), Some(builder));
+        let mut time = FRAME;
+        while !playback.advance(FRAME) {
+            time += FRAME;
+        }
+        time
+    }
+
+    #[test]
+    fn rounds_keep_to_the_speed_and_the_longest_time() {
+        use crate::Settings;
+        for (solve, view) in [
+            (Solve::Every, View::Whole),
+            (Solve::Route, View::Whole),
+            (Solve::Every, View::Follow),
+            (Solve::Route, View::Follow),
+        ] {
+            for seed in 1..4 {
+                let at = |speed, longest| played(solve, view, Settings { speed, longest, ..Settings::DEFAULT }, seed);
+                let usual = at(0, 0);
+                assert!(at(4, 0) < usual && usual < at(-4, 0), "{solve:?} {view:?}");
+                // Each phase may run on to the end of its last frame.
+                let limited = at(-4, 1);
+                assert!((59.0..60.2).contains(&limited), "{solve:?} {view:?} {limited}");
+                if usual < 60.0 {
+                    assert_eq!(at(0, 1), usual);
+                }
+            }
         }
     }
 }

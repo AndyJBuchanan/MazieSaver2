@@ -19,12 +19,12 @@ Priorities: **macOS first, Windows second**, Raspberry Pi (4 and 5) a distant
 third. Skip Pi work for now, but do not make choices that rule it out; ask if
 unsure.
 
-## Status (28 December 2026)
+## Status (29 December 2026)
 
-Version 0.2.0 adds the hedge maze to 0.1.0, the first release. The macOS screensaver and installer package, and
+Version 0.3.0 adds settings. Version 0.2.0 added the hedge maze to 0.1.0, the first
+release. The macOS screensaver and installer package, and
 the Windows screensaver and installer, work. Raspberry Pi has not been built.
-Neither platform has settings yet. Known problems and unverified points are in
-the [backlog](backlog.md), measurements in [perf](perf/README.md).
+Known problems and unverified points are in the [backlog](backlog.md), measurements in [perf](perf/README.md).
 
 ## Layout
 
@@ -70,7 +70,20 @@ Other options: `--novsync`, `--seconds N`, and for `--shot`: `--size WxH`,
 `--scale S` (pixels per point), `--phase NAME` (`start`, `build`, `pause`,
 `clear`, `approach`, `solve`, `return`, `trace` or `hold`; `solve` unless given) and `--at F` (how far
 through that phase, 0 to 1). `--assume-slow` draws what a slow machine would
-(half size, for hedges and moving 3D pipes).
+(half size, for hedges and 3D mazes, though pipes only while moving). `--settings TEXT`
+picks as the saver would with those settings (below).
+
+### Settings
+
+`settings.rs` in `mazie-render` has what the user may set, the defaults, what counts as
+a mistake, and a text form such as `walls=3d+follow+often speed=2`. Parts left out mean
+the default. The hosts only show the settings and store the text: `SettingsSheet.swift`
+in `ScreenSaverDefaults`, and `dialog.rs` in `%LOCALAPPDATA%\MazieSaver2\settings.txt`.
+They are read as the saver starts.
+
+`Choices` fixes things, and `Choices::settings` says what the rest are picked from. The
+defaults must give exactly the rounds of 0.2.0, which a test checks. Weights only stay
+in step with that if Normal is the same for every style.
 
 ### The hedge maze
 

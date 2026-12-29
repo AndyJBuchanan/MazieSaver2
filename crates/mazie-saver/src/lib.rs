@@ -2,8 +2,9 @@
 
 #![cfg(target_os = "macos")]
 
-use mazie_render::{At, Choices, Report, Screen, Show, Solve, Style, View, request_device, surface_config, wgpu};
-use std::ffi::{CString, c_char, c_void};
+use mazie_render::{At, Choices, Report, Screen, Settings, Show, Solve, Style, View, request_device, surface_config, wgpu};
+use std::cell::RefCell;
+use std::ffi::{CStr, CString, c_char, c_void};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 pub struct Saver {
@@ -41,7 +42,7 @@ fn opening(screen: Screen) -> Vec<Choices> {
 }
 
 impl Saver {
-    unsafe fn new(layer: *mut c_void, width: u32, height: u32, scale: f32, seed: u64) -> Result<Saver, String> {
+    unsafe fn new(layer: *mut c_void, width: u32, height: u32, scale: f32, seed: u64, settings: Settings, copy: (u64, u64)) -> Result<Saver, String> {
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
         // SAFETY: the caller keeps the layer alive until mazie_free.
         let surface = unsafe {
@@ -52,7 +53,9 @@ impl Saver {
         let config = surface_config(&surface, &adapter, width, height, true)?;
         surface.configure(&device, &config);
         let screen = Screen { width: config.width, height: config.height, scale: scale.max(0.5) };
-        let show = Show::with_opening(&device, config.format, screen, &opening(screen), Choices::default(), seed);
+        let choices = Choices { settings, ..Default::default() };
+        let seed = settings.seed.unwrap_or(seed);
+        let show = Show::with_opening(&device, config.format, screen, &opening(screen), choices, seed, Some(copy));
         Ok(Saver { instance, surface, config, device, queue, show, report: Report::default(), line: CString::default() })
     }
 
@@ -105,14 +108,64 @@ impl Saver {
     }
 }
 
-/// `scale` is pixels per point; cell sizes follow it. Returns null on failure.
+/// # Safety
+/// `text` must be null or end in a zero.
+unsafe fn read_settings(text: *const c_char) -> Settings {
+    if text.is_null() {
+        return Settings::default();
+    }
+    Settings::parse(&unsafe { CStr::from_ptr(text) }.to_string_lossy())
+}
+
+/// Keep some text for the host, until the next call on this thread.
+fn lend(text: String) -> *const c_char {
+    thread_local!(static LENT: RefCell<CString> = RefCell::default());
+    LENT.with(|lent| {
+        *lent.borrow_mut() = CString::new(text).unwrap_or_default();
+        lent.borrow().as_ptr()
+    })
+}
+
+/// The settings in full, with the default for any part `text` leaves out. The text
+/// lasts until the next call to this or `mazie_settings_fault` on the same thread.
 ///
 /// # Safety
-/// `layer` must be a CAMetalLayer that outlives the returned value.
+/// `text` must be null or end in a zero.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn mazie_new(layer: *mut c_void, width: u32, height: u32, scale: f32, seed: u64) -> *mut Saver {
+pub unsafe extern "C" fn mazie_settings(text: *const c_char) -> *const c_char {
+    lend(unsafe { read_settings(text) }.text())
+}
+
+/// What is wrong with these settings, in words for the user, or null. Lasts as long.
+///
+/// # Safety
+/// `text` must be null or end in a zero.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mazie_settings_fault(text: *const c_char) -> *const c_char {
+    unsafe { read_settings(text) }.fault().map_or(std::ptr::null(), lend)
+}
+
+/// `scale` is pixels per point; cell sizes follow it. `seed` is for the first maze,
+/// unless the settings give one. `screen` says which one it is for, and `copy` which
+/// this is of the copies in this process: older ones, with lower numbers, leave the
+/// hedge mazes to the newest. Returns null on failure.
+///
+/// # Safety
+/// `layer` must be a CAMetalLayer that outlives the returned value, and `settings`
+/// null or end in a zero.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mazie_new(
+    layer: *mut c_void,
+    width: u32,
+    height: u32,
+    scale: f32,
+    seed: u64,
+    settings: *const c_char,
+    screen: u32,
+    copy: u32,
+) -> *mut Saver {
     // A panic must never unwind into the screensaver host.
-    let made = catch_unwind(|| unsafe { Saver::new(layer, width, height, scale, seed) });
+    let made = catch_unwind(|| unsafe { Saver::new(layer, width, height, scale, seed, read_settings(settings), (screen as u64, copy as u64)) });
     match made {
         Ok(Ok(saver)) => Box::into_raw(Box::new(saver)),
         Ok(Err(e)) => {

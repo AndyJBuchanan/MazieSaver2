@@ -45,8 +45,9 @@ fn part(x: f64, lo: f64, hi: f64) -> f64 {
 }
 
 impl Timetable {
-    /// `search` is the visits and abandons, and must not be empty.
-    pub fn new(search: &[Event]) -> Timetable {
+    /// `search` is the visits and abandons, and must not be empty. `speed` is how many
+    /// times faster than usual.
+    pub fn new(search: &[Event], speed: f64) -> Timetable {
         let back = |e: &Event| matches!(e, Event::Abandon(_));
         let mut ends = Vec::with_capacity(search.len());
         // Unbroken runs back: first step and number of steps.
@@ -66,7 +67,7 @@ impl Timetable {
                 ends.push(time);
             }
         }
-        let scale = time.clamp(SHORTEST, LONGEST) / time;
+        let scale = time.clamp(SHORTEST, LONGEST) / time / speed;
         for end in &mut ends {
             *end *= scale;
         }
@@ -144,7 +145,7 @@ mod tests {
 
     #[test]
     fn long_runs_back_go_faster() {
-        let table = Timetable::new(&search(&[100, 4, 100, 40, 100]));
+        let table = Timetable::new(&search(&[100, 4, 100, 40, 100]), 1.0);
         let step = |k: usize| table.time_of(k as f64 + 1.0) - table.time_of(k as f64);
         // Forwards and short runs keep the usual pace.
         for k in [0, 99, 100, 103, 104, 203, 244, 343] {
@@ -162,7 +163,7 @@ mod tests {
 
     #[test]
     fn the_view_pulls_back_ahead_of_a_long_run() {
-        let table = Timetable::new(&search(&[100, 4, 100, 40, 100]));
+        let table = Timetable::new(&search(&[100, 4, 100, 40, 100]), 1.0);
         let (start, end) = (table.time_of(204.0), table.time_of(244.0));
         assert_eq!(table.pull(0.0), 1.0);
         assert_eq!(table.pull(table.time_of(100.0)), 1.0);
@@ -180,8 +181,8 @@ mod tests {
 
     #[test]
     fn length_stays_within_limits() {
-        assert_eq!(Timetable::new(&search(&[10])).seconds(), SHORTEST);
-        assert!((Timetable::new(&search(&[900])).seconds() - 90.0).abs() < 1e-6);
-        assert!((Timetable::new(&search(&[5000])).seconds() - LONGEST).abs() < 1e-6);
+        assert_eq!(Timetable::new(&search(&[10]), 1.0).seconds(), SHORTEST);
+        assert!((Timetable::new(&search(&[900]), 1.0).seconds() - 90.0).abs() < 1e-6);
+        assert!((Timetable::new(&search(&[5000]), 1.0).seconds() - LONGEST).abs() < 1e-6);
     }
 }

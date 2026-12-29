@@ -7,6 +7,8 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 mod args;
+#[cfg(windows)]
+mod dialog;
 mod dismiss;
 #[cfg(windows)]
 mod host;

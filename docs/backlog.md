@@ -45,11 +45,12 @@ Wishes from Andy, not yet built. [The plan](plan.md) gives their order.
 
 ## After 0.2.0
 
-- [ ] Settings, on macOS and Windows (left out of 0.1.0: Andy, 2 December 2026).
-      Ideas, not agreed: which styles appear, how often 3D and followed rounds
-      (or off, for slower machines), solve display, pace, same or different
-      maze on each screen. A shared settings model, a Swift sheet on macOS and a
-      dialog on Windows.
+- [x] Settings, on macOS and Windows: styles, 2D, 3D and followed for each, how often,
+      solve, build, speed, longest round, start seed.
+- [x] See the Windows settings dialog on Windows before release. The "Windows build"
+      workflow opens it, tests it and keeps a picture.
+- [ ] Settings left out so far: colours, maze size, a different maze on each screen when
+      there is a start seed.
 
 ## Release readiness (README and docs)
 
@@ -64,6 +65,7 @@ Wishes from Andy, not yet built. [The plan](plan.md) gives their order.
 - Hedge mazes: watched only on an Apple M5, on mains power. Speed elsewhere is
   [estimated](perf/README.md#hedge-mazes-estimated). On Windows it is not known whether
   the graphics memory is given back after a round, as the macOS saver sees to.
+- Windows: the saver has not been watched on a PC with changed settings.
 - Raspberry Pi: not built or run.
 - Memory and process behaviour over long runs.
 - macOS before 26 loading the saver from `/Library/Screen Savers`, and the
