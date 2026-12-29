@@ -66,6 +66,7 @@ final class MazieSaver2View: ScreenSaverView
         let version = info?["CFBundleShortVersionString"] as? String ?? "unknown"
         let build = info?["CFBundleVersion"] as? String ?? "unknown"
         note("init, version \(version) (build \(build)), \(place)")
+        keepRunning()
         animationTimeInterval = 1.0 / 60.0
         // The Metal layer is a child of the view's own layer, not the view's layer.
         layer = CALayer()
@@ -145,16 +146,32 @@ final class MazieSaver2View: ScreenSaverView
         if what == "terminated" { orphanIfSettingsGone("settings terminated") }
     }
 
+    // The exit waiting to happen, if any. macOS can start the screensaver again in this
+    // same process before it does, and exiting then would leave the screen black.
+    private static var exiting: DispatchWorkItem?
+
+    private func keepRunning()
+    {
+        guard let waiting = Self.exiting else { return }
+        waiting.cancel()
+        Self.exiting = nil
+        note("wanted again, not exiting")
+    }
+
     @objc private func willStop()
     {
         note("willstop, exiting in 2 s, \(place)")
         stopAnimation()
-        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { exit(0) }
+        Self.exiting?.cancel()
+        let waiting = DispatchWorkItem { exit(0) }
+        Self.exiting = waiting
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2, execute: waiting)
     }
 
     override func startAnimation()
     {
         super.startAnimation()
+        keepRunning()
         lastFrame = CACurrentMediaTime()
         // macOS starts the copies it already has again after Options and as the
         // screensaver begins. The engine is made afresh at the next frame.

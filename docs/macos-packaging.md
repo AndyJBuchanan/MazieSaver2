@@ -12,6 +12,9 @@ Building, installing, signing and notarising the macOS screensaver.
     swiftc hosts/macos/settingstest.swift -o build/settingstest
     build/settingstest build/MazieSaver2.saver        # uses the settings sheet
 
+    swiftc hosts/macos/restarttest.swift -o build/legacyScreenSaver-restarttest
+    build/legacyScreenSaver-restarttest build/MazieSaver2.saver   # started again at once
+
 It holds Apple silicon and Intel code (macOS 13 or later), the latter needing
 `rustup target add x86_64-apple-darwin`.
 
@@ -98,5 +101,7 @@ To remove the saver: `hosts/macos/uninstall.sh`, or delete
   `show.rs`): only one may have them at a time, and hidden copies were taking them all.
 - `NSLog` text is hidden as `<private>` in that host; use `Logger` with public
   values.
-- The saver exits the host process after `com.apple.screensaver.willstop`, a
-  workaround for hosts left running on recent macOS. Its effect is unverified.
+- The saver exits the host process 2 s after `com.apple.screensaver.willstop`, a
+  workaround for hosts left running on recent macOS. Its effect is unverified. The
+  exit is called off if the saver is started again first: macOS reuses the process,
+  and up to 0.2.0 a second start within the 2 s left the screen black.
