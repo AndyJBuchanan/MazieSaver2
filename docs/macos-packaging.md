@@ -99,6 +99,9 @@ To remove the saver: `hosts/macos/uninstall.sh`, or delete
   System Settings quits. Nothing says which copy is seen, so none is stopped sooner.
   But older copies for a screen leave the hedge mazes to the newest (`Copy` in
   `show.rs`): only one may have them at a time, and hidden copies were taking them all.
+- The saver's picture in System Settings is `Contents/Resources/thumbnail.png` and
+  `thumbnail@2x.png`, made by `hosts/macos/thumbnail.swift`. macOS 26 stores a copy
+  for each user and does not refresh it, so the package's `postinstall` removes ours.
 - `NSLog` text is hidden as `<private>` in that host; use `Logger` with public
   values.
 - The saver exits the host process 2 s after `com.apple.screensaver.willstop`, a
