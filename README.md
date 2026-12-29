@@ -117,7 +117,8 @@ Open Settings, Apps, Installed apps, find **MazieSaver2** and choose Uninstall.
 - Hedge mazes need more memory than the rest: about 700 MB on a 2940x1912 screen,
   against under 300 MB. Only one screen shows them at a time. A machine too slow for
   them draws them less sharply, then leaves them out.
-- Hedge mazes are new in 0.2.0 and have only been watched on an Apple M5 Mac.
+- Hedge mazes have only been watched on an Apple M5 Mac and one Windows PC, and ran
+  well on both.
 - Windows has been tried on only a few PCs. On one of them, a work PC, no
   screensaver of any kind starts by itself, though this one installs and
   previews.

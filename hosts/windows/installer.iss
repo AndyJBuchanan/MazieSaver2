@@ -48,6 +48,13 @@ Compression=lzma2/max
 SolidCompression=yes
 WizardStyle=modern
 SetupLogging=yes
+; Screen Saver Settings runs the saver for its little picture, and a running one cannot
+; be replaced. Setup looks only for programs using .exe, .dll and .chm files unless told
+; otherwise. It asks before closing them. Forced, as the saver has no window of its own
+; there to be asked to close, and nothing to lose.
+CloseApplications=force
+CloseApplicationsFilter=*.scr
+RestartApplications=no
 
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"
@@ -68,6 +75,16 @@ Filename: "{sys}\rundll32.exe"; Parameters: "desk.cpl,InstallScreenSaver {sys}\{
 const
   DesktopKey = 'Control Panel\Desktop';
   ChosenValue = 'SCRNSAVE.EXE';
+
+{ Windows gives a running saver half a minute to close by itself, which it never does.
+  So end it at once, unless the user chose not to have it closed. }
+procedure CurStepChanged(CurStep: TSetupStep);
+var
+  Code: Integer;
+begin
+  if (CurStep = ssInstall) and not WizardForm.PreparingNoRadio.Checked then
+    Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM {#Saver}', '', SW_HIDE, ewWaitUntilTerminated, Code);
+end;
 
 { If ours is the chosen screen saver of the user uninstalling, unchoose it. Windows
   may have stored the short (8.3) name, so this runs while the file is still there. }

@@ -20,8 +20,9 @@ export RUSTFLAGS="${RUSTFLAGS:-} --remap-path-prefix=$HOME=~"
 
 OUT=build/MazieSaver2.saver
 rm -rf "$OUT"
-mkdir -p "$OUT/Contents/MacOS" build/slices
+mkdir -p "$OUT/Contents/MacOS" "$OUT/Contents/Resources" build/slices
 cp hosts/macos/Info.plist "$OUT/Contents/"
+cp hosts/macos/resources/thumbnail.png hosts/macos/resources/thumbnail@2x.png "$OUT/Contents/Resources/"
 /usr/libexec/PlistBuddy -c "Set CFBundleShortVersionString $VERSION" \
     -c "Set CFBundleVersion $MAZIE_BUILD" "$OUT/Contents/Info.plist"
 

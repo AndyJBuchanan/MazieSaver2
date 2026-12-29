@@ -3,7 +3,11 @@
 #
 # 1. Remove an older copy the logged-in user installed by hand, so it cannot sit beside
 #    or shadow this one. Only a bundle with our own identifier is touched.
-# 2. Stop Apple's screensaver host, otherwise it keeps the previous build loaded.
+# 2. Stop Apple's screensaver host, otherwise it keeps the previous build loaded, and the
+#    helper that gives System Settings the pictures of savers, for the same reason.
+# 3. Remove the picture of this saver which that helper has stored for the logged-in
+#    user. It never replaces one, and versions up to 0.3.0 had none, so it would go on
+#    showing the standard swirl. The file is named after the saver's path and name.
 
 user=$(/usr/bin/stat -f %Su /dev/console 2>/dev/null)
 if [ -n "$user" ] && [ "$user" != root ]; then
@@ -18,4 +22,13 @@ if [ -n "$user" ] && [ "$user" != root ]; then
 fi
 
 /usr/bin/pkill -x legacyScreenSaver || true
+/usr/bin/pkill -x WallpaperLegacyExtension || true
+
+if [ -n "$user" ] && [ "$user" != root ]; then
+    cache=$(/usr/bin/sudo -u "$user" /usr/bin/getconf DARWIN_USER_CACHE_DIR 2>/dev/null)
+    name=$(printf %s "/Library/Screen Savers/MazieSaver2.saver-MazieSaver2" | /usr/bin/shasum -a 256 | /usr/bin/cut -d ' ' -f 1)
+    if [ -n "$cache" ] && [ -n "$name" ]; then
+        /bin/rm -f "${cache%/}/com.apple.wallpaper.extension.legacy/com.apple.wallpaper.legacy.thumbnails/$name.png"
+    fi
+fi
 exit 0

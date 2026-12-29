@@ -21,8 +21,9 @@ unsure.
 
 ## Status (29 December 2026)
 
-Version 0.3.0 adds settings. Version 0.2.0 added the hedge maze to 0.1.0, the first
-release. The macOS screensaver and installer package, and
+Version 0.3.1 gives the macOS saver a picture in System Settings and lets the Windows
+installer replace a running saver. Version 0.3.0 added settings, and 0.2.0 the hedge
+maze, to 0.1.0, the first release. The macOS screensaver and installer package, and
 the Windows screensaver and installer, work. Raspberry Pi has not been built.
 Known problems and unverified points are in the [backlog](backlog.md), measurements in [perf](perf/README.md).
 
