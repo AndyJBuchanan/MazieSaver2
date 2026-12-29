@@ -48,6 +48,13 @@ Compression=lzma2/max
 SolidCompression=yes
 WizardStyle=modern
 SetupLogging=yes
+; Screen Saver Settings runs the saver for its little picture, and a running one cannot
+; be replaced. Setup looks only for programs using .exe, .dll and .chm files unless told
+; otherwise. It asks before closing them. Forced, as the saver has no window of its own
+; there to be asked to close, and nothing to lose.
+CloseApplications=force
+CloseApplicationsFilter=*.scr
+RestartApplications=no
 
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"
