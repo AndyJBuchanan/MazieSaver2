@@ -167,14 +167,18 @@ jobs:
           Write-Host "0.2.0 is running in the preview"
 
           $setup = "out\MazieSaver2-$env:MAZIE_VERSION-Windows-x64-Setup.exe"
+          $began = Get-Date
           $run = Start-Process $setup -ArgumentList ($quiet + "/LOG=upgrade.log") -Wait -PassThru
+          $took = ((Get-Date) - $began).TotalSeconds
           Get-Content upgrade.log | Select-String "RestartManager|in use|MazieSaver2.scr|DeleteFile|retry|close|Installation process" | ForEach-Object { Write-Host $_ }
           $now = (Get-Item $saver).VersionInfo.FileVersion
           Stop-Process -Id $settings.Id -ErrorAction SilentlyContinue
           Stop-Process -Id $preview.Id -ErrorAction SilentlyContinue
           if ($run.ExitCode -ne 0) { throw "setup ended with $($run.ExitCode), leaving $now" }
           if ($now -ne "$env:MAZIE_VERSION.$env:MAZIE_BUILD") { throw "the saver is still $now" }
-          Write-Host "upgraded to $now while the old one was running"
+          # Waiting for the old one to close by itself takes over 30.
+          if ($took -gt 20) { throw "the upgrade took $took seconds" }
+          Write-Host "upgraded to $now in $took seconds while the old one was running"
 
       - name: Checksums
         shell: bash

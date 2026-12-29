@@ -76,6 +76,16 @@ const
   DesktopKey = 'Control Panel\Desktop';
   ChosenValue = 'SCRNSAVE.EXE';
 
+{ Windows gives a running saver half a minute to close by itself, which it never does.
+  So end it at once, unless the user chose not to have it closed. }
+procedure CurStepChanged(CurStep: TSetupStep);
+var
+  Code: Integer;
+begin
+  if (CurStep = ssInstall) and not WizardForm.PreparingNoRadio.Checked then
+    Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM {#Saver}', '', SW_HIDE, ewWaitUntilTerminated, Code);
+end;
+
 { If ours is the chosen screen saver of the user uninstalling, unchoose it. Windows
   may have stored the short (8.3) name, so this runs while the file is still there. }
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
